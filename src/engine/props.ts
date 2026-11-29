@@ -7,11 +7,18 @@ import { OUTDOOR } from './objects/outdoor';
 import './objects/cyberVehicles';
 import './objects/cyberCity';
 import './objects/cyberMore';
+import './objects/cyberExtra';
+import './objects/cyberGen';
+import { CLASSIC_GEN, CLASSIC_GEN_LIGHTS, CLASSIC_GEN_PROPS } from './objects/classicGen';
+import { CLASSIC_MORE, CLASSIC_MORE_LIGHTS, CLASSIC_MORE_PROPS } from './objects/classicMore';
 import { CYBER_CATEGORIES, CYBER_LIGHTS, CYBER_OBJECTS, CYBER_PROPS } from './objects/cyberRegistry';
 import type { CustomAsset, PropCategory, PropDefinition } from '../types/map';
+import {
+  CLASSIC_STYLES, CYBER_STYLES, familyRoot, getVariantStyle, makeVariants, seededRand, VARIANT_GROUPS, type VariantGroup,
+} from './variants';
 
 // One hand-drawn painter per built-in object.
-export const OBJECTS: Record<string, Painter> = { ...HOME, ...INDOOR, ...OUTDOOR, ...CYBER_OBJECTS };
+export const OBJECTS: Record<string, Painter> = { ...HOME, ...INDOOR, ...OUTDOOR, ...CLASSIC_MORE, ...CLASSIC_GEN, ...CYBER_OBJECTS };
 
 export const PROP_CATEGORIES: { id: PropCategory; label: string }[] = [
   { id: 'furniture', label: 'Casas y Mobiliario' },
@@ -33,7 +40,8 @@ export const PROP_CATEGORIES: { id: PropCategory; label: string }[] = [
   ...CYBER_CATEGORIES,
 ];
 
-export const BUILTIN_PROPS: PropDefinition[] = [
+// Hand-drawn models (each has a painter or is an animal).
+export const BASE_PROPS: PropDefinition[] = [
   // Furniture
   { id: 'bed_teal', name: 'Cama Turquesa', category: 'furniture', widthTiles: 1.2, heightTiles: 2.0, defaultLayer: 'above_floor', defaultShadow: true, tags: ['cama', 'bed', 'dormitorio'] },
   { id: 'bed_crimson', name: 'Cama Carmesí', category: 'furniture', widthTiles: 1.2, heightTiles: 2.0, defaultLayer: 'above_floor', defaultShadow: true, tags: ['cama', 'bed', 'posada'] },
@@ -234,8 +242,19 @@ export const BUILTIN_PROPS: PropDefinition[] = [
   { id: 'chandelier_gold', name: 'Araña de Techo', category: 'lighting', widthTiles: 1.8, heightTiles: 1.8, defaultLayer: 'above_walls', defaultShadow: false, tags: ['lampara', 'arana', 'techo'] },
   { id: 'lantern', name: 'Farol Calle', category: 'lighting', widthTiles: 0.7, heightTiles: 0.7, defaultLayer: 'above_walls', defaultShadow: true, tags: ['farol', 'calle'] },
   { id: 'crystal_lamp', name: 'Farol Arcano', category: 'lighting', widthTiles: 0.85, heightTiles: 0.85, defaultLayer: 'above_floor', defaultShadow: true, tags: ['farol', 'cristal', 'magia'] },
+  ...CLASSIC_MORE_PROPS,
+  ...CLASSIC_GEN_PROPS,
   ...CYBER_PROPS,
 ];
+
+// Generated variants: 4 per classic model and 2 per CyberGato model.
+export const VARIANT_PROPS: PropDefinition[] = [
+  ...makeVariants(BASE_PROPS.filter((p) => !p.id.startsWith('cy_')), CLASSIC_STYLES, 4),
+  ...makeVariants(CYBER_PROPS, CYBER_STYLES, 2),
+];
+
+export const BUILTIN_PROPS: PropDefinition[] = [...BASE_PROPS, ...VARIANT_PROPS];
+const PROP_BY_ID = new Map(BUILTIN_PROPS.map((p) => [p.id, p]));
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
 const thumbCache = new Map<string, string>();
@@ -264,8 +283,12 @@ export const PROP_LIGHTS: Record<string, { color: string; radius: number; intens
   crystal_cluster: { color: '#38bdf8', radius: 3.5, intensity: 0.8 },
   crystal_magenta: { color: '#d946ef', radius: 3.5, intensity: 0.8 },
   obelisk_runic: { color: '#4de3e8', radius: 3.5, intensity: 0.8 },
+  ...CLASSIC_MORE_LIGHTS,
+  ...CLASSIC_GEN_LIGHTS,
   ...CYBER_LIGHTS,
 };
+// Variants light up like the model they come from.
+for (const v of VARIANT_PROPS) if (PROP_LIGHTS[v.family!]) PROP_LIGHTS[v.id] = PROP_LIGHTS[v.family!];
 
 const PX_PER_TILE = 96;
 
@@ -285,7 +308,7 @@ export function getPropDefinition(propId: string, customAssets: CustomAsset[] = 
       tags: ['custom'],
     };
   }
-  return BUILTIN_PROPS.find((p) => p.id === propId);
+  return PROP_BY_ID.get(propId);
 }
 
 export function getCustomImage(asset: CustomAsset, onLoad?: () => void): HTMLImageElement {
@@ -397,7 +420,12 @@ function renderPropSprite(def: PropDefinition): HTMLCanvasElement {
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
-  if (drawAnimal(ctx, def.id, w, h)) {
+  const style = getVariantStyle(def);
+  const base = style && def.family ? getPropSprite(def.family) : null;
+  if (style && base) {
+    ctx.drawImage(base, 0, 0, w, h);
+    style.apply(ctx, w, h, seededRand(def.id));
+  } else if (drawAnimal(ctx, def.id, w, h)) {
     finishSprite(ctx, w, h); // fur and feather texture
   } else if (def.id === 'blood_pool') {
     drawBloodPool(ctx, w, h);
@@ -412,12 +440,18 @@ export function getPropSprite(propId: string): HTMLCanvasElement | null {
   if (propId.startsWith('custom:')) return null;
   let sprite = spriteCache.get(propId);
   if (!sprite) {
-    const def = BUILTIN_PROPS.find((p) => p.id === propId);
+    const def = PROP_BY_ID.get(propId);
     if (!def) return null;
     sprite = renderPropSprite(def);
     spriteCache.set(propId, sprite);
   }
   return sprite;
+}
+
+// Thumbnail if it is already built (no work), for lazy lists.
+export function peekPropThumbnail(propId: string, customAssets: CustomAsset[] = []): string | undefined {
+  if (propId.startsWith('custom:')) return getPropThumbnail(propId, customAssets);
+  return thumbCache.get(propId);
 }
 
 export function getPropThumbnail(propId: string, customAssets: CustomAsset[] = []): string {
@@ -439,4 +473,30 @@ export function getPropThumbnail(propId: string, customAssets: CustomAsset[] = [
     thumbCache.set(propId, url);
   }
   return url;
+}
+
+// ---------------------------------------------------------------- families
+let families: Map<string, PropDefinition[]> | null = null;
+
+// The models that share a family with this one (other colours of it and their variants),
+// grouped for the variant picker: hand-drawn models first, then each kind of variant.
+export function getPropFamily(propId: string): { id: 'base' | VariantGroup; label: string; items: PropDefinition[] }[] {
+  const def = PROP_BY_ID.get(propId);
+  if (!def) return [];
+  if (!families) {
+    families = new Map();
+    for (const p of BUILTIN_PROPS) {
+      const root = familyRoot(p.family ?? p.id);
+      families.set(root, [...(families.get(root) ?? []), p]);
+    }
+  }
+  const members = families.get(familyRoot(def.family ?? def.id)) ?? [def];
+  const groups: { id: 'base' | VariantGroup; label: string; items: PropDefinition[] }[] = [
+    { id: 'base', label: 'Modelos', items: members.filter((p) => !p.variant) },
+    ...VARIANT_GROUPS.map((g) => ({
+      ...g,
+      items: members.filter((p) => p.variant && getVariantStyle(p)?.group === g.id),
+    })),
+  ];
+  return groups.filter((g) => g.items.length > 0);
 }

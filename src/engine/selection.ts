@@ -45,3 +45,46 @@ export function boxSelect(level: MapLevel, min: Point, max: Point): SelectionRef
   for (const r of level.roofs) touched('roof', r.id, r.points, true);
   return out;
 }
+
+// What makes two items "the same": the model for objects (or its family: colours and
+// variants), the style for walls, paths and roofs, the kind for doors, the colour for lights.
+export function similarTo(
+  level: MapLevel,
+  ref: SelectionRef,
+  match: 'exact' | 'family',
+  family: (propId: string) => string
+): (r: SelectionRef) => boolean {
+  const byId = <T extends { id: string }>(items: T[]) => new Map(items.map((it) => [it.id, it]));
+  const objects = byId(level.objects);
+  const walls = byId(level.walls);
+  const paths = byId(level.paths);
+  const portals = byId(level.portals);
+  const rooms = byId(level.rooms);
+  const roofs = byId(level.roofs);
+  const lights = byId(level.lights);
+  const key = (r: SelectionRef): string | undefined => {
+    switch (r.kind) {
+      case 'object': {
+        const id = objects.get(r.id)?.propId;
+        if (!id) return undefined;
+        return match === 'exact' ? id : family(id.split('__')[0]);
+      }
+      case 'wall':
+        return walls.get(r.id)?.style;
+      case 'path':
+        return paths.get(r.id)?.style;
+      case 'portal':
+        return portals.get(r.id)?.kind;
+      case 'roof':
+        return roofs.get(r.id)?.style;
+      case 'light':
+        return lights.get(r.id)?.color;
+      case 'room': {
+        const room = rooms.get(r.id);
+        return room && `${room.floor}|${room.wallStyle ?? ''}`;
+      }
+    }
+  };
+  const target = key(ref);
+  return (r) => r.kind === ref.kind && target !== undefined && key(r) === target;
+}

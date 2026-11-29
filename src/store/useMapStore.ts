@@ -37,6 +37,7 @@ import { PROP_LIGHTS } from '../engine/props';
 import { assignGroup, expandGroups, mergeSelection } from '../engine/merge';
 import { visibleContent } from '../engine/selection';
 import { useUiPrefs } from './useUiPrefs';
+import { listMaps, saveMap, snapshotCanvas, updateThumb } from './mapLibrary';
 
 export interface ToolSettings {
   // Terrain
@@ -130,7 +131,8 @@ interface MapStoreState {
   // Document-level actions
   loadPreset: (preset: 'sanctuary' | 'quarter' | 'blank') => void;
   createNewMap: (name: string, width: number, height: number, terrain: TerrainMaterialId) => void;
-  loadDocument: (doc: MapDocument) => void;
+  loadDocument: (doc: MapDocument, mapId?: string) => void;
+  mapId: string; // which map of the library is open
   setMapName: (name: string) => void;
   updateMapMeta: (patch: Partial<Pick<MapDocument, 'width' | 'height' | 'pixelsPerGrid'>>) => void;
   updateAmbient: (patch: Partial<AmbientSettings>) => void;
@@ -180,6 +182,17 @@ interface MapStoreState {
 
 const MAX_HISTORY = 40;
 const STORAGE_KEY = 'gato_mapmaker_last_map_v1';
+const MAP_ID_KEY = 'gato_mapmaker_current_map_id';
+
+function initialMapId(): string {
+  try {
+    const saved = window.localStorage.getItem(MAP_ID_KEY);
+    if (saved) return saved;
+  } catch {
+    // no storage
+  }
+  return uid('map');
+}
 
 export function loadInitialDocument(): MapDocument {
   try {
@@ -250,6 +263,7 @@ function pushCommit(
 
 export const useMapStore = create<MapStoreState>((set, get) => ({
   doc: loadInitialDocument(),
+  mapId: typeof window !== 'undefined' ? initialMapId() : 'map',
   past: [],
   future: [],
   activeTool: 'select',
@@ -366,15 +380,16 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
         : preset === 'quarter'
           ? createCobblestoneQuarterPreset()
           : createBlankMap();
-    set({ doc, past: [], future: [], selection: null, selectedItems: [] });
+    set({ doc, mapId: uid('map'), past: [], future: [], selection: null, selectedItems: [] });
   },
 
   createNewMap: (name, width, height, terrain) => {
     const doc = createBlankMap(name, width, height, terrain);
-    set({ doc, past: [], future: [], selection: null, selectedItems: [] });
+    set({ doc, mapId: uid('map'), past: [], future: [], selection: null, selectedItems: [] });
   },
 
-  loadDocument: (doc) => set({ doc, past: [], future: [], selection: null, selectedItems: [] }),
+  loadDocument: (doc, mapId) =>
+    set({ doc, mapId: mapId ?? uid('map'), past: [], future: [], selection: null, selectedItems: [] }),
 
   setMapName: (name) =>
     set((s) => ({ doc: { ...s.doc, name } })),
@@ -1083,12 +1098,69 @@ function withGroups(doc: MapDocument, refs: SelectionRef[]): SelectionRef[] {
 // Auto-save the active map to localStorage whenever the document changes
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSavedDoc: MapDocument | null = null;
-useMapStore.subscribe((state) => {
-  if (!useUiPrefs.getState().autoSaveEnabled) return;
-  if (state.doc === lastSavedDoc) return;
-  lastSavedDoc = state.doc;
+const lastThumb = new Map<string, number>();
+const idle = (work: () => void) =>
+  typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(work, { timeout: 1500 }) : setTimeout(work, 0);
+
+let persisted: { id: string; doc: MapDocument } | null = null;
+
+// Also keeps the map in the library (with a fresh picture every few seconds at most).
+// An unchanged map only gets its picture refreshed, so opening it never marks it as edited.
+function saveNow(force = false): Promise<void> {
+  const { doc, mapId } = useMapStore.getState();
+  const now = Date.now();
+  const thumb = now - (lastThumb.get(mapId) ?? 0) > 6000 ? snapshotCanvas() : undefined;
+  if (thumb) lastThumb.set(mapId, now);
+  if (!force && persisted?.id === mapId && persisted.doc === doc) {
+    return thumb ? updateThumb(mapId, thumb).catch(() => undefined) : Promise.resolve();
+  }
+  persisted = { id: mapId, doc };
+  persistDocument(doc);
+  try {
+    window.localStorage.setItem(MAP_ID_KEY, mapId);
+  } catch {
+    // ignore
+  }
+  return saveMap(mapId, doc, thumb).catch(() => undefined);
+}
+
+if (typeof window !== 'undefined') {
+  useMapStore.subscribe((state) => {
+    if (!useUiPrefs.getState().autoSaveEnabled) return;
+    if (state.doc === lastSavedDoc) return;
+    lastSavedDoc = state.doc;
+    if (saveTimer) clearTimeout(saveTimer);
+    // Serialising a big map is slow: wait for a pause in the editing, then for idle time.
+    saveTimer = setTimeout(() => idle(() => void saveNow()), 700);
+  });
+
+  // The map that was open before the library existed becomes its first entry.
+  listMaps()
+    .then((maps) => {
+      const { mapId, doc } = useMapStore.getState();
+      if (!maps.some((m) => m.id === mapId)) saveNow(true);
+      else persisted = { id: mapId, doc };
+    })
+    .catch(() => undefined);
+}
+
+// A map just opened from the library is already saved there: do not rewrite it (that would
+// mark it as edited).
+export function markOpenedMapSaved() {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    persistDocument(state.doc);
-  }, 200);
-});
+  const { doc, mapId } = useMapStore.getState();
+  lastSavedDoc = doc;
+  persisted = { id: mapId, doc };
+  persistDocument(doc);
+  try {
+    window.localStorage.setItem(MAP_ID_KEY, mapId);
+  } catch {
+    // ignore
+  }
+}
+
+export function saveCurrentMapNow(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  lastThumb.delete(useMapStore.getState().mapId);
+  return saveNow();
+}

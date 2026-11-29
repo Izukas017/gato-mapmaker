@@ -20,7 +20,8 @@ import {
   bendsWithHandle,
   samplePath,
 } from '../engine/paths';
-import { boxSelect, visibleContent } from '../engine/selection';
+import { boxSelect, similarTo, visibleContent } from '../engine/selection';
+import { familyRoot } from '../engine/variants';
 import { useSceneFrame } from './useSceneFrame';
 import { drawEditorOverlay, traceBrushShape } from '../engine/renderer';
 import { useMapStore } from '../store/useMapStore';
@@ -96,6 +97,8 @@ export function MapCanvas() {
   const alwaysShowLightHandles = useUiPrefs((s) => s.alwaysShowLightHandles);
   const alignToObjects = useUiPrefs((s) => s.alignToObjects);
   const zoomSpeed = useUiPrefs((s) => s.zoomSpeed);
+  const selectSameOnly = useUiPrefs((s) => s.selectSameOnly);
+  const selectSameMatch = useUiPrefs((s) => s.selectSameMatch);
 
   const setViewport = useMapStore((s) => s.setViewport);
   const setSelection = useMapStore((s) => s.setSelection);
@@ -109,6 +112,8 @@ export function MapCanvas() {
   const [draftPoints, setDraftPoints] = useState<Point[]>([]);
   const [rectStart, setRectStart] = useState<Point | null>(null);
   const [marqueeStart, setMarqueeStart] = useState<Point | null>(null);
+  // Item the box selection compares with in "solo iguales" mode, taken when the drag starts.
+  const sameRef = useRef<SelectionRef | null>(null);
   const [alignGuides, setAlignGuides] = useState<{ x: number | null; y: number | null }>({
     x: null,
     y: null,
@@ -864,6 +869,7 @@ export function MapCanvas() {
         if (hit) {
           toggleSelectionItem(hit);
         } else {
+          sameRef.current = selection;
           setMarqueeStart(rawTile);
         }
         return;
@@ -876,6 +882,7 @@ export function MapCanvas() {
         // Dragging from a large shape draws a selection box; a plain click still selects it.
         const large = ['room', 'roof', 'wall', 'path'].includes(hit.kind);
         if (!alreadyIn && large) {
+          sameRef.current = selection ?? hit;
           setSelection(null);
           setMarqueeStart(rawTile);
           return;
@@ -908,6 +915,7 @@ export function MapCanvas() {
           anchorOffset: { x: anchorPt.x - snapped.x, y: anchorPt.y - snapped.y },
         };
       } else {
+        sameRef.current = selection;
         setSelection(null);
         setMarqueeStart(rawTile);
       }
@@ -1218,11 +1226,14 @@ export function MapCanvas() {
       const minY = Math.min(marqueeStart.y, rawTile.y);
       const maxY = Math.max(marqueeStart.y, rawTile.y);
       if (maxX - minX > 0.25 || maxY - minY > 0.25) {
-        const boxed = boxSelect(
-          visibleContent(activeLevel, doc.layers),
-          { x: minX, y: minY },
-          { x: maxX, y: maxY }
-        );
+        const visible = visibleContent(activeLevel, doc.layers);
+        let boxed = boxSelect(visible, { x: minX, y: minY }, { x: maxX, y: maxY });
+        // "Solo iguales": keep what matches the selected item (or the one under the start).
+        const ref = selectSameOnly ? sameRef.current : null;
+        if (ref) {
+          const same = similarTo(visible, ref, selectSameMatch, familyRoot);
+          boxed = [ref, ...boxed.filter((b) => same(b) && !(b.kind === ref.kind && b.id === ref.id))];
+        }
         if (e.ctrlKey || e.metaKey || e.shiftKey) {
           const merged = [...selectedItems];
           for (const b of boxed) {

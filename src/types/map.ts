@@ -156,6 +156,7 @@ export interface RoomShape {
   floorRotation?: number; // degrees
   wallStyle: WallStyleId | null; // null = floor only (pattern shape)
   wallThickness: number; // in tiles (default ~0.22)
+  wallTint?: string; // recolours the room's walls
   castShadows: boolean;
 }
 
@@ -167,6 +168,7 @@ export interface WallPolyline {
   style: WallStyleId;
   thickness: number;
   castShadows: boolean;
+  tint?: string; // recolour, keeps the texture's light and shade
 }
 
 export interface PortalItem {
@@ -180,6 +182,7 @@ export interface PortalItem {
   open: boolean;
   openAngle?: number; // degrees (0..180)
   blocksLight: boolean;
+  tint?: string;
 }
 
 export interface PathItem {
@@ -192,6 +195,7 @@ export interface PathItem {
   fadeEnds: boolean;
   curvature?: number; // used when smooth: 0 straight .. 3 very curved
   bends?: (Point | null)[]; // used when not smooth: per-segment offset from the chord midpoint
+  tint?: string;
 }
 
 export interface ObjectLightConfig {
@@ -238,6 +242,7 @@ export interface RoofShape {
   style: RoofStyleId;
   ridgeAngle: number; // radians
   opacity: number;
+  tint?: string;
 }
 
 export interface MapLevel {
@@ -282,7 +287,7 @@ export interface AmbientSettings {
 export interface GridSettings {
   visible: boolean;
   snap: boolean;
-  snapSubdivision: 1 | 2 | 4; // 1 = full tile, 2 = half tile, 4 = quarter tile
+  snapSubdivision: 1 | 2 | 4 | 8; // 1 = full tile … 8 = eighth of a tile
   color: string;
   opacity: number;
   type: 'square' | 'hex';
@@ -344,4 +349,6 @@ export interface PropDefinition {
   defaultLayer: PropLayer;
   defaultShadow: boolean;
   tags: string[];
+  family?: string; // generated variant: id of the model it is made from
+  variant?: string; // generated variant: id of its style (see engine/variants)
 }

@@ -1,4 +1,3 @@
-import { BUILTIN_PROPS, getPropThumbnail } from './props';
 import { getPathThumbnail, getPortalThumbnail, getWallThumbnail } from './renderer';
 import {
   FLOOR_PATTERNS,
@@ -10,7 +9,7 @@ import {
 import type { PathStyleId, PortalKind } from '../types/map';
 import { useUiPrefs } from '../store/useUiPrefs';
 import {
-  CYBER_FLOORS, CYBER_PATHS, CYBER_PORTALS, CYBER_ROOFS, CYBER_TERRAIN, CYBER_WALLS, isCyber,
+  CYBER_FLOORS, CYBER_PATHS, CYBER_PORTALS, CYBER_ROOFS, CYBER_TERRAIN, CYBER_WALLS,
 } from './cyber/catalog';
 
 const PATHS: PathStyleId[] = [
@@ -28,16 +27,9 @@ const PORTALS: PortalKind[] = [
  * tool panel on a slow computer does not freeze it.
  */
 export function warmUpAssets() {
-  const isConstrainedDevice =
-    window.innerWidth <= 860 ||
-    ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
-
-  // On mobile/low-RAM devices, skip pre-building 130+ animal thumbnails until opened.
-  // Only the content of the variant in use; the other one is built when its tab is opened.
+  // Object thumbnails are built when they scroll into view (thousands of models), so only the
+  // textures of the variant in use are prepared here.
   const cyber = useUiPrefs.getState().appVariant === 'cybergato';
-  const propsToWarm = BUILTIN_PROPS.filter(
-    (p) => isCyber(p.id) === cyber && !(isConstrainedDevice && p.category === 'animals')
-  );
 
   const jobs: (() => void)[] = cyber ? [
     ...CYBER_TERRAIN.map((m) => () => getTextureThumbnail('terrain', m.id)),
@@ -46,7 +38,6 @@ export function warmUpAssets() {
     ...CYBER_PORTALS.map((p) => () => getPortalThumbnail(p.id)),
     ...CYBER_PATHS.map((p) => () => getPathThumbnail(p.id)),
     ...CYBER_ROOFS.map((m) => () => getTextureThumbnail('roof', m.id)),
-    ...propsToWarm.map((p) => () => getPropThumbnail(p.id)),
   ] : [
     ...TERRAIN_MATERIALS.map((m) => () => getTextureThumbnail('terrain', m.id)),
     ...FLOOR_PATTERNS.map((m) => () => getTextureThumbnail('floor', m.id)),
@@ -54,7 +45,6 @@ export function warmUpAssets() {
     ...PORTALS.map((id) => () => getPortalThumbnail(id)),
     ...PATHS.map((id) => () => getPathThumbnail(id)),
     ...ROOF_STYLES.map((m) => () => getTextureThumbnail('roof', m.id)),
-    ...propsToWarm.map((p) => () => getPropThumbnail(p.id)),
   ];
   const later = (step: (budget: () => number) => void) => {
     if (typeof window.requestIdleCallback === 'function') {

@@ -4,7 +4,7 @@ import { BUILTIN_PROPS, OBJECTS } from '../props';
 
 describe('Object art', () => {
   it('has its own painter for every object that is not an animal', () => {
-    const ids = BUILTIN_PROPS.filter((p) => p.category !== 'animals' && p.id !== 'blood_pool').map(
+    const ids = BUILTIN_PROPS.filter((p) => !p.family && p.category !== 'animals' && p.id !== 'blood_pool').map(
       (p) => p.id
     );
     expect(ids.filter((id) => !OBJECTS[id])).toEqual([]);

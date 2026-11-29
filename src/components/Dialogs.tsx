@@ -412,7 +412,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
               value={doc.grid.snapSubdivision}
               onChange={(e) =>
                 updateGrid({
-                  snapSubdivision: parseInt(e.target.value, 10) as 1 | 2 | 4,
+                  snapSubdivision: parseInt(e.target.value, 10) as 1 | 2 | 4 | 8,
                 })
               }
               style={{ width: 170 }}
@@ -420,6 +420,7 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
               <option value={1}>1 casilla</option>
               <option value={2}>1/2 casilla</option>
               <option value={4}>1/4 casilla</option>
+              <option value={8}>1/8 casilla</option>
             </select>
           </div>
 

@@ -15,6 +15,8 @@ export interface UiPrefs {
   zoomSpeed: 'slow' | 'normal' | 'fast';
   autoSaveEnabled: boolean;
   defaultExportPpg: 70 | 100 | 140;
+  selectSameOnly: boolean; // box selection keeps only items like the selected one
+  selectSameMatch: 'exact' | 'family';
 }
 
 const PREFS_KEY = 'gato_mapmaker_prefs_v1';
@@ -32,6 +34,8 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   zoomSpeed: 'normal',
   autoSaveEnabled: true,
   defaultExportPpg: 140,
+  selectSameOnly: false,
+  selectSameMatch: 'exact',
 };
 
 function clampWidth(w: number | undefined, fallback: number): number {
@@ -114,6 +118,8 @@ export const useUiPrefs = create<UiPrefsStore>((set) => ({
         zoomSpeed: patch.zoomSpeed ?? s.zoomSpeed,
         autoSaveEnabled: patch.autoSaveEnabled ?? s.autoSaveEnabled,
         defaultExportPpg: patch.defaultExportPpg ?? s.defaultExportPpg,
+        selectSameOnly: patch.selectSameOnly ?? s.selectSameOnly,
+        selectSameMatch: patch.selectSameMatch ?? s.selectSameMatch,
       };
       savePrefs(next);
       return next;

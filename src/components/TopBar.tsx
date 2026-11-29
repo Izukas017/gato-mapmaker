@@ -18,6 +18,7 @@ import {
   Smartphone,
   Sun,
   Undo2,
+  LayoutGrid,
   X,
   ZoomIn,
   ZoomOut,
@@ -32,12 +33,14 @@ interface TopBarProps {
   onOpenNewDialog: () => void;
   onOpenExportDialog: () => void;
   onOpenSettingsDialog: () => void;
+  onOpenLibrary: () => void;
 }
 
 export function TopBar({
   onOpenNewDialog,
   onOpenExportDialog,
   onOpenSettingsDialog,
+  onOpenLibrary,
 }: TopBarProps) {
   const doc = useMapStore((s) => s.doc);
   const appVariant = useUiPrefs((s) => s.appVariant);
@@ -98,7 +101,7 @@ export function TopBar({
             <span className="brand-title">
               {appVariant === 'cybergato' ? 'CyberGato MapMaker' : 'Gato MapMaker'}
             </span>
-            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 500 }}>v0.7.7</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 500 }}>v0.8</span>
             <ChevronDown size={13} style={{ color: 'var(--text-muted)' }} />
           </button>
           {menuOpen === 'brand' && (
@@ -153,6 +156,11 @@ export function TopBar({
           />
         )}
 
+        <button className="topbar-btn" onClick={onOpenLibrary} title="Mis mapas: abrir, descargar o borrar">
+          <LayoutGrid size={14} />
+          <span className="topbar-label">Menú</span>
+        </button>
+
         <div className="dropdown-wrap">
           <button
             className="topbar-btn"
@@ -162,6 +170,17 @@ export function TopBar({
           </button>
           {menuOpen === 'file' && (
             <div className="dropdown-menu" onMouseLeave={() => setMenuOpen(null)}>
+              <button
+                className="dropdown-item"
+                onClick={() => {
+                  setMenuOpen(null);
+                  onOpenLibrary();
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <LayoutGrid size={14} /> Mis mapas...
+                </span>
+              </button>
               <button
                 className="dropdown-item"
                 onClick={() => {
@@ -301,7 +320,7 @@ export function TopBar({
           title="Seguir o no seguir la cuadrícula (S)"
         >
           <Magnet size={14} />
-          Seguir Grilla
+          Seguir
         </button>
 
         <button

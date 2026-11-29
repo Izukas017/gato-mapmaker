@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gato-mapmaker-cache-v17';
+const CACHE_NAME = 'gato-mapmaker-cache-v18';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

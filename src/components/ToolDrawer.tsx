@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -29,6 +29,7 @@ import {
 import { useMapStore } from '../store/useMapStore';
 import { useUiPrefs } from '../store/useUiPrefs';
 import { NumberSliderRow } from './NumberSliderRow';
+import { PropThumb } from './PropThumb';
 import { ClassicTab, StyleOptions, useCyberMode, VariantList } from './VariantContent';
 import {
   CYBER_FLOORS,
@@ -40,6 +41,7 @@ import {
   isCyber,
 } from '../engine/cyber/catalog';
 import type {
+  PropDefinition,
   BrushShape,
   PathStyleId,
   PortalKind,
@@ -96,6 +98,16 @@ const LIGHT_PRESETS = [
   { name: 'Sol', color: '#fff3d6', radius: 8.5, intensity: 1.1 },
 ];
 
+// Built once: models by category, and their searchable text.
+const PROPS_BY_CATEGORY = new Map<string, PropDefinition[]>();
+for (const p of BUILTIN_PROPS) PROPS_BY_CATEGORY.set(p.category, [...(PROPS_BY_CATEGORY.get(p.category) ?? []), p]);
+const SEARCH_TEXT = new WeakMap<object, string>();
+const searchText = (p: PropDefinition) => {
+  let t = SEARCH_TEXT.get(p);
+  if (t === undefined) SEARCH_TEXT.set(p, (t = `${p.name} ${p.tags.join(' ')}`.toLowerCase()));
+  return t;
+};
+
 export function ToolDrawer() {
   const activeTool = useMapStore((s) => s.activeTool);
   const ts = useMapStore((s) => s.toolSettings);
@@ -106,6 +118,8 @@ export function ToolDrawer() {
   const addCustomAsset = useMapStore((s) => s.addCustomAsset);
 
   const propColumns = useUiPrefs((s) => s.propColumns);
+  const selectSameOnly = useUiPrefs((s) => s.selectSameOnly);
+  const selectSameMatch = useUiPrefs((s) => s.selectSameMatch);
   const leftPanelOpen = useUiPrefs((s) => s.leftPanelOpen);
   const leftPanelWidth = useUiPrefs((s) => s.leftPanelWidth);
   const setPrefs = useUiPrefs((s) => s.setPrefs);
@@ -161,7 +175,11 @@ export function ToolDrawer() {
     cy_office: true,
   });
   const [propQuery, setPropQuery] = useState('');
+  // Typing stays smooth: the (large) list catches up with the query when React has time.
+  const deferredQuery = useDeferredValue(propQuery);
   const cyberMode = useCyberMode();
+  // Generated variants stay out of the library unless asked for (or searched).
+  const [showVariants, setShowVariants] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
 
   const activeLevel =
@@ -178,24 +196,21 @@ export function ToolDrawer() {
       defaultShadow: true,
       tags: ['custom', 'propio'],
     }));
-    const all = [...BUILTIN_PROPS, ...customList];
-    const q = propQuery.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
 
     return PROP_CATEGORIES.map((cat) => {
-      const items = all.filter((p) => {
-        if (p.category !== cat.id) return false;
-        if (!q) return true;
-        return (
-          p.name.toLowerCase().includes(q) ||
-          cat.label.toLowerCase().includes(q) ||
-          p.tags.some((t) => t.toLowerCase().includes(q))
-        );
+      const pool = cat.id === 'custom' ? customList : (PROPS_BY_CATEGORY.get(cat.id) ?? []);
+      const labelHit = q && cat.label.toLowerCase().includes(q);
+      const items = pool.filter((p) => {
+        if ('family' in p && p.family && !showVariants && !q) return false;
+        if (!q || labelHit) return true;
+        return searchText(p).includes(q);
       });
       return { ...cat, items };
     })
       .filter((g) => cyberMode || !isCyber(g.id))
       .filter((g) => g.items.length > 0 || (g.id === 'custom' && !q && doc.customAssets.length > 0));
-  }, [doc.customAssets, propQuery, cyberMode]);
+  }, [doc.customAssets, deferredQuery, cyberMode, showVariants]);
 
   const toggleCategory = (id: string) => {
     setCollapsedCats((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -300,7 +315,7 @@ export function ToolDrawer() {
                               }
                             >
                               <div className="prop-thumb">
-                                <img src={getPropThumbnail(p.id, doc.customAssets)} alt={p.name} />
+                                <PropThumb id={p.id} alt={p.name} customAssets={doc.customAssets} />
                               </div>
                               <span
                                 style={{
@@ -363,6 +378,31 @@ export function ToolDrawer() {
             <p style={{ fontSize: 12 }}>
               Haz clic sobre cualquier objeto, luz, puerta, muro, habitación o tejado en el mapa para seleccionarlo y editarlo en el panel derecho.
             </p>
+            <button
+              className={`toggle-btn ${selectSameOnly ? 'active' : ''}`}
+              onClick={() => setPrefs({ selectSameOnly: !selectSameOnly })}
+            >
+              <span>Seleccionar solo iguales</span>
+              <span>{selectSameOnly ? 'SÍ' : 'NO'}</span>
+            </button>
+            {selectSameOnly && (
+              <>
+                <div className="control-row">
+                  <span>Iguales por</span>
+                  <select
+                    value={selectSameMatch}
+                    onChange={(e) => setPrefs({ selectSameMatch: e.target.value as 'exact' | 'family' })}
+                  >
+                    <option value="exact">Modelo exacto</option>
+                    <option value="family">Familia (colores y variantes)</option>
+                  </select>
+                </div>
+                <p style={{ fontSize: 11 }}>
+                  Selecciona un elemento y luego mantén el clic izquierdo y arrastra un recuadro: solo se
+                  seleccionarán los elementos iguales a él (mismo objeto, o mismo estilo de muro, camino, puerta…).
+                </p>
+              </>
+            )}
             <div className="section-label">Atajos rápidos</div>
             <div style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 4 }}>
               <div>• <b>Arrastrar</b>: Mover elemento</div>
@@ -851,6 +891,15 @@ export function ToolDrawer() {
               value={propQuery}
               onChange={(e) => setPropQuery(e.target.value)}
             />
+
+            <button
+              className={`toggle-btn ${showVariants ? 'active' : ''}`}
+              onClick={() => setShowVariants(!showVariants)}
+              title="Las variantes (color, desgaste, clima, acabados…) también se eligen desde el panel derecho con el objeto seleccionado"
+            >
+              <span>Mostrar variantes</span>
+              <span>{showVariants ? 'SÍ' : 'NO'}</span>
+            </button>
 
             <button
               className="btn-secondary"

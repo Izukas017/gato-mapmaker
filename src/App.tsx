@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ExportDialog, NewMapDialog, SettingsDialog } from './components/Dialogs';
+import { MapLibraryDialog } from './components/MapLibrary';
 import { MapCanvas } from './components/MapCanvas';
 import { RightPanel } from './components/RightPanel';
 import { StatusBar } from './components/StatusBar';
@@ -12,13 +13,15 @@ export function App() {
   const [showNew, setShowNew] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  // The map menu greets the user when the page opens.
+  const [showLibrary, setShowLibrary] = useState(true);
   const appVariant = useUiPrefs((s) => s.appVariant);
 
   useEffect(() => {
     document.title =
       appVariant === 'cybergato'
-        ? 'CyberGato MapMaker v0.7.7 — Editor de Mapas Tácticos'
-        : 'Gato MapMaker v0.7.7 — Editor de Mapas Tácticos';
+        ? 'CyberGato MapMaker v0.8 — Editor de Mapas Tácticos'
+        : 'Gato MapMaker v0.8 — Editor de Mapas Tácticos';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
       meta.setAttribute('content', appVariant === 'cybergato' ? '#120c24' : '#1d2027');
@@ -31,6 +34,7 @@ export function App() {
         onOpenNewDialog={() => setShowNew(true)}
         onOpenExportDialog={() => setShowExport(true)}
         onOpenSettingsDialog={() => setShowSettings(true)}
+        onOpenLibrary={() => setShowLibrary(true)}
       />
       <main className="app-workspace">
         <ToolRail />
@@ -43,6 +47,15 @@ export function App() {
       {showNew && <NewMapDialog onClose={() => setShowNew(false)} />}
       {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
       {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
+      {showLibrary && (
+        <MapLibraryDialog
+          onClose={() => setShowLibrary(false)}
+          onNew={() => {
+            setShowLibrary(false);
+            setShowNew(true);
+          }}
+        />
+      )}
     </div>
   );
 }

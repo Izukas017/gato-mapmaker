@@ -19,6 +19,7 @@ import {
 import { FLOOR_PATTERNS, ROOF_STYLES, WALL_STYLES } from '../engine/textures';
 import { CYBER_FLOORS, CYBER_PATHS, CYBER_PORTALS, CYBER_ROOFS, CYBER_WALLS } from '../engine/cyber/catalog';
 import { StyleOptions } from './VariantContent';
+import { ColorRow, VariantPicker } from './ColorPicker';
 import { useMapStore } from '../store/useMapStore';
 import { useUiPrefs } from '../store/useUiPrefs';
 import { NumberSliderRow } from './NumberSliderRow';
@@ -343,6 +344,13 @@ export function RightPanel() {
 
             {selectedObject && (
               <>
+                {!selectedObject.propId.startsWith('custom:') && (
+                  <VariantPicker
+                    key={selectedObject.id}
+                    propId={selectedObject.propId}
+                    onPick={(id) => updateSelectedObject({ propId: id })}
+                  />
+                )}
                 <NumberSliderRow
                   label="Rotación"
                   value={Math.round(((selectedObject.rotation * 180) / Math.PI + 360) % 360)}
@@ -431,25 +439,10 @@ export function RightPanel() {
                   }
                 />
 
-                <div className="control-row">
-                  <span>Tinte</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <input
-                      type="color"
-                      value={selectedObject.tint ?? '#ffffff'}
-                      onChange={(e) => updateSelectedObject({ tint: e.target.value }, false)}
-                    />
-                    {selectedObject.tint && (
-                      <button
-                        className="btn-secondary"
-                        style={{ padding: '2px 6px', fontSize: 10 }}
-                        onClick={() => updateSelectedObject({ tint: undefined })}
-                      >
-                        Quitar
-                      </button>
-                    )}
-                  </div>
-                </div>
+                <ColorRow
+                  value={selectedObject.tint}
+                  onChange={(c, commit) => updateSelectedObject({ tint: c }, commit)}
+                />
 
                 <div className="control-row">
                   <span>Capa</span>
@@ -693,6 +686,10 @@ export function RightPanel() {
                     <StyleOptions classic={PORTAL_TYPES} cyber={CYBER_PORTALS} value={selectedPortal.kind} />
                   </select>
                 </div>
+                <ColorRow
+                  value={selectedPortal.tint}
+                  onChange={(c, commit) => updateSelectedPortal({ tint: c }, commit)}
+                />
                 <button
                   className={`toggle-btn ${selectedPortal.open ? 'active' : ''}`}
                   onClick={() => {
@@ -823,6 +820,11 @@ export function RightPanel() {
                 </div>
                 {selectedRoom.wallStyle && (
                   <>
+                    <ColorRow
+                      label="Color muros"
+                      value={selectedRoom.wallTint}
+                      onChange={(c, commit) => updateSelectedRoom({ wallTint: c }, commit)}
+                    />
                     <NumberSliderRow
                       label="Grosor"
                       value={selectedRoom.wallThickness}
@@ -859,6 +861,10 @@ export function RightPanel() {
                     <StyleOptions classic={WALL_STYLES} cyber={CYBER_WALLS} value={selectedWall.style} />
                   </select>
                 </div>
+                <ColorRow
+                  value={selectedWall.tint}
+                  onChange={(c, commit) => updateSelectedWall({ tint: c }, commit)}
+                />
                 <NumberSliderRow
                   label="Grosor"
                   value={selectedWall.thickness}
@@ -900,6 +906,10 @@ export function RightPanel() {
                     <StyleOptions classic={PATH_STYLES} cyber={CYBER_PATHS} value={selectedPath.style} />
                   </select>
                 </div>
+                <ColorRow
+                  value={selectedPath.tint}
+                  onChange={(c, commit) => updateSelectedPath({ tint: c }, commit)}
+                />
                 <NumberSliderRow
                   label="Ancho"
                   value={selectedPath.width}
@@ -964,6 +974,10 @@ export function RightPanel() {
                     <StyleOptions classic={ROOF_STYLES} cyber={CYBER_ROOFS} value={selectedRoof.style} />
                   </select>
                 </div>
+                <ColorRow
+                  value={selectedRoof.tint}
+                  onChange={(c, commit) => updateSelectedRoof({ tint: c }, commit)}
+                />
                 <NumberSliderRow
                   label="Opacidad"
                   value={Math.round(selectedRoof.opacity * 100)}
@@ -1102,13 +1116,14 @@ export function RightPanel() {
                   value={doc.grid.snapSubdivision}
                   onChange={(e) =>
                     updateGrid({
-                      snapSubdivision: parseInt(e.target.value, 10) as 1 | 2 | 4,
+                      snapSubdivision: parseInt(e.target.value, 10) as 1 | 2 | 4 | 8,
                     })
                   }
                 >
                   <option value={1}>1 casilla</option>
                   <option value={2}>1/2 casilla</option>
                   <option value={4}>1/4 casilla</option>
+                  <option value={8}>1/8 casilla</option>
                 </select>
               </div>
             )}

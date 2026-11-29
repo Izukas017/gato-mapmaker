@@ -7,6 +7,7 @@ import type {
   PathItem,
   Point,
   PortalItem,
+  RoofShape,
   RoomShape,
   SelectionRef,
   TerrainStroke,
@@ -33,6 +34,7 @@ import {
 import { drawPortals, drawWallStroke } from './structures';
 import { cyberPathLayers } from './cyber/paths';
 import { getRipplePattern, getRoadPattern, getTexturePattern } from './textures';
+import { colorize } from './variants';
 
 export interface RenderOptions {
   ppg: number; // pixels per grid tile
@@ -55,7 +57,6 @@ export const EDITOR_LAYER_LIMIT = 2048;
 let lightCanvas: HTMLCanvasElement | null = null;
 let waterCanvas: HTMLCanvasElement | null = null;
 let strokeMaskCanvas: HTMLCanvasElement | null = null;
-let tintCanvas: HTMLCanvasElement | null = null;
 let terrainCacheCanvas: HTMLCanvasElement | null = null;
 let terrainCacheState: {
   levelId: string;
@@ -86,6 +87,72 @@ function getOffscreen(
     c.height = h;
   }
   return c;
+}
+
+// Recoloured copies of object sprites, one per colour (built once, reused every frame).
+const tintedSprites = new WeakMap<object, Map<string, HTMLCanvasElement>>();
+const TINT_AMOUNT = 0.85;
+
+function tintedSprite(src: HTMLCanvasElement | HTMLImageElement, tint: string): HTMLCanvasElement {
+  let byColor = tintedSprites.get(src);
+  if (!byColor) tintedSprites.set(src, (byColor = new Map()));
+  let out = byColor.get(tint);
+  if (!out) {
+    const w = (src as HTMLImageElement).naturalWidth || src.width;
+    const h = (src as HTMLImageElement).naturalHeight || src.height;
+    out = document.createElement('canvas');
+    out.width = Math.max(1, w);
+    out.height = Math.max(1, h);
+    const c = out.getContext('2d')!;
+    c.drawImage(src, 0, 0, out.width, out.height);
+    colorize(c, out.width, out.height, tint, TINT_AMOUNT);
+    byColor.set(tint, out);
+  }
+  return out;
+}
+
+let tintLayer: HTMLCanvasElement | null = null;
+
+// Draws something recoloured with the tint (light, shade and outline kept). The box is in the
+// current drawing units; the layer follows the current zoom so it stays sharp.
+function drawTinted(
+  ctx: CanvasRenderingContext2D,
+  tint: string,
+  box: { x0: number; y0: number; x1: number; y1: number },
+  draw: (c: CanvasRenderingContext2D) => void
+) {
+  const t = ctx.getTransform();
+  let scale = Math.min(4, Math.hypot(t.a, t.b) || 1);
+  let w = Math.ceil((box.x1 - box.x0) * scale);
+  let h = Math.ceil((box.y1 - box.y0) * scale);
+  if (w < 1 || h < 1) return;
+  const fit = Math.min(1, 4096 / Math.max(w, h));
+  scale *= fit;
+  w = Math.max(1, Math.ceil(w * fit));
+  h = Math.max(1, Math.ceil(h * fit));
+  tintLayer = getOffscreen(tintLayer, w, h);
+  const c = tintLayer.getContext('2d')!;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, w, h);
+  c.setTransform(scale, 0, 0, scale, -box.x0 * scale, -box.y0 * scale);
+  draw(c);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  colorize(c, w, h, tint, TINT_AMOUNT);
+  ctx.drawImage(tintLayer, 0, 0, w, h, box.x0, box.y0, w / scale, h / scale);
+}
+
+function boxOf(points: Point[], ppg: number, pad: number) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of points) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  return { x0: x0 * ppg - pad, y0: y0 * ppg - pad, x1: x1 * ppg + pad, y1: y1 * ppg + pad };
 }
 
 function tracePolygon(ctx: CanvasRenderingContext2D, points: Point[], ppg: number) {
@@ -530,16 +597,27 @@ function drawPaths(
   ppg: number
 ) {
   // Same-style paths share layers (all borders, then all fills) so crossings merge.
-  const byStyle = new Map<PathItem['style'], PathItem[]>();
+  // Recoloured paths only merge with paths of the same colour.
+  const byStyle = new Map<string, PathItem[]>();
   for (const path of paths) {
     if (path.points.length < 2) continue;
-    byStyle.set(path.style, [...(byStyle.get(path.style) ?? []), path]);
+    const key = path.style + '|' + (path.tint ?? '');
+    byStyle.set(key, [...(byStyle.get(key) ?? []), path]);
   }
   for (const group of byStyle.values()) {
-    const layered = group.map((path) => pathLayers(ctx, path, ppg));
-    const depth = Math.max(...layered.map((layers) => layers.length));
-    for (let i = 0; i < depth; i++) {
-      for (const layers of layered) layers[i]?.();
+    const paint = (c: CanvasRenderingContext2D) => {
+      const layered = group.map((path) => pathLayers(c, path, ppg));
+      const depth = Math.max(...layered.map((layers) => layers.length));
+      for (let i = 0; i < depth; i++) {
+        for (const layers of layered) layers[i]?.();
+      }
+    };
+    const tint = group[0].tint;
+    if (!tint) paint(ctx);
+    else {
+      const width = Math.max(...group.map((p) => p.width));
+      const points = group.flatMap((p) => samplePath(p));
+      drawTinted(ctx, tint, boxOf(points, ppg, width * ppg * 1.5 + ppg), paint);
     }
   }
 }
@@ -1008,20 +1086,7 @@ function drawObjectsLayer(
 
     if (drawSource) {
       if (obj.tint) {
-        const tw = Math.max(8, Math.round(w));
-        const th = Math.max(8, Math.round(h));
-        const tc = getOffscreen(tintCanvas, tw, th);
-        tintCanvas = tc;
-        const tctx = tc.getContext('2d')!;
-        tctx.clearRect(0, 0, tw, th);
-        tctx.globalCompositeOperation = 'source-over';
-        tctx.globalAlpha = 1;
-        tctx.drawImage(drawSource, 0, 0, tw, th);
-        tctx.globalCompositeOperation = 'source-atop';
-        tctx.fillStyle = obj.tint;
-        tctx.globalAlpha = 0.45;
-        tctx.fillRect(0, 0, tw, th);
-        ctx.drawImage(tc, -w / 2, -h / 2, w, h);
+        ctx.drawImage(tintedSprite(drawSource as HTMLCanvasElement | HTMLImageElement, obj.tint), -w / 2, -h / 2, w, h);
       } else {
         ctx.drawImage(drawSource, -w / 2, -h / 2, w, h);
       }
@@ -1037,9 +1102,16 @@ function drawRoofs(
   ppg: number,
   drawShadows: boolean
 ) {
-  const texScale = ppg / 128;
   for (const roof of level.roofs) {
     if (roof.points.length < 3) continue;
+    if (roof.tint) drawTinted(ctx, roof.tint, boxOf(roof.points, ppg, ppg * 1.2), (c) => drawRoof(c, roof, ppg, drawShadows));
+    else drawRoof(ctx, roof, ppg, drawShadows);
+  }
+}
+
+function drawRoof(ctx: CanvasRenderingContext2D, roof: RoofShape, ppg: number, drawShadows: boolean) {
+  const texScale = ppg / 128;
+  {
     ctx.save();
     ctx.globalAlpha = roof.opacity;
 
@@ -1431,28 +1503,17 @@ function drawWalls(
   level: MapLevel,
   ppg: number
 ) {
+  const wall = (points: Point[], closed: boolean, style: WallPolyline['style'], thickness: number, shadows: boolean, tint?: string) => {
+    const paint = (c: CanvasRenderingContext2D) => drawWallStroke(c, points, closed, style, thickness, ppg, shadows);
+    if (tint) drawTinted(ctx, tint, boxOf(points, ppg, thickness * ppg * 2 + ppg), paint);
+    else paint(ctx);
+  };
   for (const room of level.rooms) {
     if (!room.wallStyle || room.points.length < 3) continue;
-    drawWallStroke(
-      ctx,
-      room.points,
-      true,
-      room.wallStyle,
-      room.wallThickness,
-      ppg,
-      doc.layers.shadows && room.castShadows
-    );
+    wall(room.points, true, room.wallStyle, room.wallThickness, doc.layers.shadows && room.castShadows, room.wallTint);
   }
-  for (const wall of level.walls) {
-    drawWallStroke(
-      ctx,
-      wall.points,
-      wall.closed,
-      wall.style,
-      wall.thickness,
-      ppg,
-      doc.layers.shadows && wall.castShadows
-    );
+  for (const w of level.walls) {
+    wall(w.points, w.closed, w.style, w.thickness, doc.layers.shadows && w.castShadows, w.tint);
   }
 }
 
@@ -1637,7 +1698,12 @@ export function renderMapScene(
 
   // 8. Portals (doors & windows)
   if (doc.layers.portals) {
-    drawPortals(ctx, level.portals, ppg);
+    drawPortals(ctx, level.portals.filter((p) => !p.tint), ppg);
+    for (const p of level.portals) {
+      if (!p.tint) continue;
+      const r = (p.width / 2 + 1) * ppg;
+      drawTinted(ctx, p.tint, { x0: p.x * ppg - r, y0: p.y * ppg - r, x1: p.x * ppg + r, y1: p.y * ppg + r }, (c) => drawPortals(c, [p], ppg));
+    }
   }
 
   // 9. Objects above walls (trees, canopies, torches)
