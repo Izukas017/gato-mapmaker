@@ -12,7 +12,25 @@ export interface PathApi {
   across: (at: Point, normal: Point, from: number, to: number, color: string, thick: number) => void;
   dab: (at: Point, normal: Point, side: number, radius: number, color: string) => void;
   offsetLine: (line: Point[], distance: number) => Point[];
+  base?: () => void; // marks the end of the ground (asphalt, slabs); the rest are road markings
 }
+
+// Streets that join where they cross: the ground of all of them is painted first and each one's
+// markings stop where another street's ground starts. Tier 0 (pavements, bike lanes) goes under
+// tier 1 (roads), so a road cuts a pavement and gets a zebra crossing there.
+export const STREET_TIER: Record<string, 0 | 1> = {
+  cy_sidewalk_path: 0,
+  cy_bike_lane: 0,
+  cy_road: 1,
+  cy_avenue: 1,
+  cy_highway: 1,
+  cy_alley: 1,
+  cy_tram: 1,
+};
+// Width of a street's ground, in path widths (the highway has kerbs outside its asphalt).
+export const streetBody = (style: string) => (style === 'cy_highway' ? 1.12 : 1);
+// Roads that paint a zebra crossing where they cut a pavement.
+export const ZEBRA_ROADS = new Set(['cy_road', 'cy_avenue', 'cy_alley']);
 
 // Glowing line: wide soft halo under a bright core.
 function neon(api: PathApi, color: string, width: number, points?: Point[]) {
@@ -26,6 +44,8 @@ function asphalt(api: PathApi, scale = 1) {
   const { paint, w } = api;
   paint('rgba(0,0,0,0.35)', w * scale * 1.1);
   paint('#202227', w * scale);
+  api.base?.();
+  // Grain along the road: a marking, so it stops at junctions instead of crossing into a grid.
   paint('rgba(255,255,255,0.03)', w * scale * 0.9, [3, 9]);
 }
 
@@ -64,6 +84,7 @@ export function cyberPathLayers(api: PathApi) {
       paint('rgba(0,0,0,0.3)', w * 1.08);
       paint('#8a8d92', w);
       paint('#4a4d52', w * 0.98, [1.5, w * 0.6 - 1.5]);
+      api.base?.();
       paint('#b0b3b8', Math.max(1.5, w * 0.08), [], side(api, -0.47));
       break;
     case 'cy_crosswalk':
@@ -73,6 +94,7 @@ export function cyberPathLayers(api: PathApi) {
     case 'cy_bike_lane':
       paint('rgba(0,0,0,0.3)', w * 1.06);
       paint('#2c7a4a', w);
+      api.base?.();
       for (const o of [-0.46, 0.46]) paint('#eeeeea', Math.max(1, w * 0.04), [], side(api, o));
       marks(1.6, ({ at, normal }) => {
         dab(at, normal, -0.12, 0.14, 'rgba(238,238,234,0.9)');
@@ -82,6 +104,7 @@ export function cyberPathLayers(api: PathApi) {
     case 'cy_alley':
       paint('rgba(0,0,0,0.35)', w * 1.1);
       paint('#1c1d21', w);
+      api.base?.();
       marks(0.5, ({ at, normal }, rand) => {
         if (rand < 0.4) return;
         dab(at, normal, (rand - 0.7) * 0.8, 0.12 + rand * 0.1, 'rgba(30,40,70,0.9)');

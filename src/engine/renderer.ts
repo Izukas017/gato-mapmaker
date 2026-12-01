@@ -32,7 +32,7 @@ import {
   getPropSprite,
 } from './props';
 import { drawPortals, drawWallStroke } from './structures';
-import { cyberPathLayers } from './cyber/paths';
+import { cyberPathLayers, STREET_TIER, streetBody, ZEBRA_ROADS } from './cyber/paths';
 import { getRipplePattern, getRoadPattern, getTexturePattern } from './textures';
 import { colorize } from './variants';
 
@@ -599,8 +599,24 @@ function drawPaths(
   // Same-style paths share layers (all borders, then all fills) so crossings merge.
   // Recoloured paths only merge with paths of the same colour.
   const byStyle = new Map<string, PathItem[]>();
+  // CyberGato streets of any kind join each other (see drawStreets), so they go first as a whole.
+  const streets = new Map<string, PathItem[]>();
   for (const path of paths) {
-    if (path.points.length < 2) continue;
+    if (path.points.length < 2 || STREET_TIER[path.style] === undefined) continue;
+    const key = path.tint ?? '';
+    streets.set(key, [...(streets.get(key) ?? []), path]);
+  }
+  for (const group of streets.values()) {
+    const tint = group[0].tint;
+    if (!tint) drawStreets(ctx, group, ppg);
+    else {
+      const width = Math.max(...group.map((p) => p.width));
+      const points = group.flatMap((p) => samplePath(p));
+      drawTinted(ctx, tint, boxOf(points, ppg, width * ppg * 1.5 + ppg), (c) => drawStreets(c, group, ppg));
+    }
+  }
+  for (const path of paths) {
+    if (path.points.length < 2 || STREET_TIER[path.style] !== undefined) continue;
     const key = path.style + '|' + (path.tint ?? '');
     byStyle.set(key, [...(byStyle.get(key) ?? []), path]);
   }
@@ -622,15 +638,138 @@ function drawPaths(
   }
 }
 
-// Paint steps of one path, bottom to top.
+let streetLayer: HTMLCanvasElement | null = null;
+
+// Draws into a scratch bitmap over `box` (current drawing units), lets `cut` erase or keep parts
+// of it, then lays it on `ctx`. Used to stop road markings at junctions.
+function drawMasked(
+  ctx: CanvasRenderingContext2D,
+  box: { x0: number; y0: number; x1: number; y1: number },
+  draw: (c: CanvasRenderingContext2D) => void,
+  cut: (c: CanvasRenderingContext2D) => void
+) {
+  const t = ctx.getTransform();
+  let scale = Math.min(4, Math.hypot(t.a, t.b) || 1);
+  let w = Math.ceil((box.x1 - box.x0) * scale);
+  let h = Math.ceil((box.y1 - box.y0) * scale);
+  if (w < 1 || h < 1) return;
+  const fit = Math.min(1, 4096 / Math.max(w, h));
+  scale *= fit;
+  w = Math.max(1, Math.ceil(w * fit));
+  h = Math.max(1, Math.ceil(h * fit));
+  streetLayer = getOffscreen(streetLayer, w, h);
+  const c = streetLayer.getContext('2d')!;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalCompositeOperation = 'source-over';
+  c.clearRect(0, 0, w, h);
+  c.setTransform(scale, 0, 0, scale, -box.x0 * scale, -box.y0 * scale);
+  draw(c);
+  cut(c);
+  c.globalCompositeOperation = 'source-over';
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(streetLayer, 0, 0, w, h, box.x0, box.y0, w / scale, h / scale);
+}
+
+// The ground a street covers, as a thick stroke (used to cut or keep markings).
+function strokeStreetBody(c: CanvasRenderingContext2D, path: PathItem, line: Point[], ppg: number, grow = 1) {
+  c.lineCap = path.fadeEnds ? 'round' : 'butt';
+  c.lineJoin = 'round';
+  c.lineWidth = path.width * ppg * streetBody(path.style) * grow;
+  c.setLineDash([]);
+  tracePolyline(c, line, ppg);
+  c.stroke();
+}
+
+/**
+ * CyberGato streets that cross or meet join into one clean junction: the ground of every street
+ * is painted first, then each street's markings (edge lines, lanes, rails…) stop where another
+ * street's ground starts. Pavements go under roads, and a road cutting a pavement gets a zebra.
+ */
+function drawStreets(ctx: CanvasRenderingContext2D, paths: PathItem[], ppg: number) {
+  const lines = new Map(paths.map((p) => [p, samplePath(p)] as const));
+  const boxes = new Map(paths.map((p) => [p, boxOf(lines.get(p)!, ppg, p.width * ppg * 0.8 + 2)] as const));
+  const touch = (a: PathItem, b: PathItem) => {
+    const A = boxes.get(a)!;
+    const B = boxes.get(b)!;
+    return A.x0 < B.x1 && B.x0 < A.x1 && A.y0 < B.y1 && B.y0 < A.y1;
+  };
+  for (const tier of [0, 1] as const) {
+    const group = paths.filter((p) => STREET_TIER[p.style] === tier);
+    if (!group.length) continue;
+    // Ground: the steps of every street lined up by their last one, so all asphalt lands together.
+    const layered = group.map((p) => pathLayers(ctx, p, ppg));
+    const depth = Math.max(...layered.map((l) => l.base ?? l.length));
+    for (let d = 0; d < depth; d++) {
+      for (const l of layered) l[d - (depth - (l.base ?? l.length))]?.();
+    }
+    // Markings: stopped by the ground of the other streets they touch.
+    group.forEach((path, i) => {
+      const base = layered[i].base ?? layered[i].length;
+      if (base >= layered[i].length) return;
+      const others = group.filter((o) => o !== path && touch(o, path));
+      // A road leaves its zebra crossings clear of lane lines.
+      if (ZEBRA_ROADS.has(path.style)) {
+        others.push(...paths.filter((o) => o.style === 'cy_sidewalk_path' && touch(o, path)));
+      }
+      if (!others.length) {
+        for (const step of layered[i].slice(base)) step();
+        return;
+      }
+      drawMasked(
+        ctx,
+        boxes.get(path)!,
+        (c) => {
+          for (const step of pathLayers(c, path, ppg).slice(base)) step();
+        },
+        (c) => {
+          c.globalCompositeOperation = 'destination-out';
+          c.strokeStyle = '#000';
+          for (const o of others) strokeStreetBody(c, o, lines.get(o)!, ppg);
+        }
+      );
+    });
+  }
+  // Zebra crossings where a road cuts a pavement.
+  for (const walk of paths) {
+    if (walk.style !== 'cy_sidewalk_path') continue;
+    const roads = paths.filter((r) => ZEBRA_ROADS.has(r.style) && touch(r, walk));
+    if (!roads.length) continue;
+    const line = lines.get(walk)!;
+    const stripes = spacedAlong(line, Math.max(0.12, walk.width * 0.22));
+    for (const road of roads) drawMasked(
+      ctx,
+      boxes.get(walk)!,
+      (c) => {
+        c.strokeStyle = 'rgba(238,238,234,0.92)';
+        c.lineCap = 'butt';
+        c.lineWidth = walk.width * ppg * 0.11;
+        c.beginPath();
+        for (const { at, normal } of stripes) {
+          c.moveTo((at.x - normal.x * walk.width * 0.42) * ppg, (at.y - normal.y * walk.width * 0.42) * ppg);
+          c.lineTo((at.x + normal.x * walk.width * 0.42) * ppg, (at.y + normal.y * walk.width * 0.42) * ppg);
+        }
+        c.stroke();
+      },
+      (c) => {
+        // Keep the stripes only on the road, a little in from its edges.
+        c.globalCompositeOperation = 'destination-in';
+        c.strokeStyle = '#000';
+        strokeStreetBody(c, road, lines.get(road)!, ppg, 0.84);
+      }
+    );
+  }
+}
+
+// Paint steps of one path, bottom to top. `base` (CyberGato streets) is how many of them are
+// ground; the rest are markings.
 function pathLayers(
   ctx: CanvasRenderingContext2D,
   path: PathItem,
   ppg: number
-): (() => void)[] {
+): (() => void)[] & { base?: number } {
   const w = path.width * ppg;
   const line = samplePath(path);
-  const layers: (() => void)[] = [];
+  const layers: (() => void)[] & { base?: number } = [];
   const paint = (
     style: string | CanvasPattern,
     width: number,
@@ -709,7 +848,12 @@ function pathLayers(
   };
 
   if (path.style.startsWith('cy_')) {
-    cyberPathLayers({ path, line, w, paint, marks, across, dab, offsetLine });
+    cyberPathLayers({
+      path, line, w, paint, marks, across, dab, offsetLine,
+      base: () => {
+        layers.base = layers.length;
+      },
+    });
   } else if (path.style === 'dirt_road') {
     const earth = getRoadPattern(ctx, ppg / 128) ?? '#96794f';
     paint('rgba(74, 56, 32, 0.22)', w * 1.34);
