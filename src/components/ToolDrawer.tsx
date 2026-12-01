@@ -34,6 +34,7 @@ import { useUiPrefs } from '../store/useUiPrefs';
 import { NumberSliderRow } from './NumberSliderRow';
 import { PropThumb } from './PropThumb';
 import { VariantPicker } from './ColorPicker';
+import { useTextureEpoch } from './useTextureEpoch';
 import { ClassicTab, StyleOptions, useCyberMode, VariantList } from './VariantContent';
 import {
   CYBER_FLOORS,
@@ -113,6 +114,7 @@ const searchText = (p: PropDefinition) => {
 };
 
 export function ToolDrawer() {
+  useTextureEpoch(); // texture previews fill in as the textures are painted
   const activeTool = useMapStore((s) => s.activeTool);
   const ts = useMapStore((s) => s.toolSettings);
   const doc = useMapStore((s) => s.doc);

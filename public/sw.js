@@ -1,4 +1,6 @@
-const CACHE_NAME = 'gato-mapmaker-cache-v18';
+const CACHE_NAME = 'gato-mapmaker-cache-v19';
+// Textures painted by the app (it clears out its own old ones).
+const KEEP = ['gato-textures'];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -14,7 +16,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+        Promise.all(keys.filter((k) => k !== CACHE_NAME && !KEEP.includes(k)).map((k) => caches.delete(k)))
       )
       .then(() => self.clients.claim())
   );

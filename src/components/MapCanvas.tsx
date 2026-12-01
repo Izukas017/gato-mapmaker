@@ -22,10 +22,11 @@ import {
 } from '../engine/paths';
 import { boxSelect, similarTo, visibleContent } from '../engine/selection';
 import { familyRoot } from '../engine/variants';
+import { perfNumbers } from '../engine/performance';
 import { useSceneFrame } from './useSceneFrame';
 import { drawEditorOverlay, traceBrushShape } from '../engine/renderer';
 import { useMapStore } from '../store/useMapStore';
-import { useUiPrefs } from '../store/useUiPrefs';
+import { usePerf, useUiPrefs } from '../store/useUiPrefs';
 import type { MapDocument, MapLevel, Point, SelectionRef } from '../types/map';
 
 function pointInPolygon(pt: Point, poly: Point[]): boolean {
@@ -97,6 +98,7 @@ export function MapCanvas() {
   const alwaysShowLightHandles = useUiPrefs((s) => s.alwaysShowLightHandles);
   const alignToObjects = useUiPrefs((s) => s.alignToObjects);
   const zoomSpeed = useUiPrefs((s) => s.zoomSpeed);
+  const perf = usePerf();
   const selectSameOnly = useUiPrefs((s) => s.selectSameOnly);
   const selectSameMatch = useUiPrefs((s) => s.selectSameMatch);
 
@@ -464,8 +466,10 @@ export function MapCanvas() {
     const container = containerRef.current;
     if (!canvas || !container) return;
 
-    // Beyond 1.5x the extra pixels are hard to see and expensive on weak hardware.
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    // Beyond 1.5x the extra pixels are hard to see and expensive on weak hardware; the speed
+    // settings can lower it further.
+    const numbers = perfNumbers(perf);
+    const dpr = Math.min(numbers.maxDpr, window.devicePixelRatio || 1);
     const rect = container.getBoundingClientRect();
     const cw = Math.max(1, Math.floor(rect.width));
     const ch = Math.max(1, Math.floor(rect.height));
@@ -538,17 +542,20 @@ export function MapCanvas() {
       ctx,
       doc,
       { width: cw, height: ch, dpr, ppg, panX, panY },
-      `${assetTickRef.current}:${stroke ? `${stroke.id}${stroke.points.length}` : ''}`,
+      `${assetTickRef.current}:${stroke ? `${stroke.id}${stroke.points.length}` : ''}:${perf.lighting}:${perf.objectShadows}:${perf.layerQuality}`,
       {
         showGrid: doc.layers.grid,
-        showLighting: doc.layers.lighting,
+        showLighting: doc.layers.lighting && perf.lighting !== 'off',
+        lightQuality: perf.lighting === 'simple' ? 'simple' : 'full',
+        objectShadows: perf.objectShadows,
         previewTerrainStroke,
         previewWaterStroke,
         onAssetLoaded: () => {
           assetTickRef.current += 1;
           setRenderTick((t) => t + 1);
         },
-      }
+      },
+      { ...numbers, live: dragRef.current.mode !== 'none' && dragRef.current.mode !== 'pan' },
     );
     ctx.restore();
     drawEditorOverlay(ctx, doc, {
@@ -758,6 +765,7 @@ export function MapCanvas() {
     alwaysShowLightHandles,
     snapWithObjectGuides,
     renderTick,
+    perf,
   ]);
 
   // Resize observer

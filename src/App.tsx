@@ -7,7 +7,7 @@ import { StatusBar } from './components/StatusBar';
 import { ToolDrawer } from './components/ToolDrawer';
 import { ToolRail } from './components/ToolRail';
 import { TopBar } from './components/TopBar';
-import { useUiPrefs } from './store/useUiPrefs';
+import { usePerf, useUiPrefs } from './store/useUiPrefs';
 
 export function App() {
   const [showNew, setShowNew] = useState(false);
@@ -16,12 +16,13 @@ export function App() {
   // The map menu greets the user when the page opens.
   const [showLibrary, setShowLibrary] = useState(true);
   const appVariant = useUiPrefs((s) => s.appVariant);
+  const perf = usePerf();
 
   useEffect(() => {
     document.title =
       appVariant === 'cybergato'
-        ? 'CyberGato MapMaker v0.8.1 — Editor de Mapas Tácticos'
-        : 'Gato MapMaker v0.8.1 — Editor de Mapas Tácticos';
+        ? 'CyberGato MapMaker v0.8.2 — Editor de Mapas Tácticos'
+        : 'Gato MapMaker v0.8.2 — Editor de Mapas Tácticos';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
       meta.setAttribute('content', appVariant === 'cybergato' ? '#120c24' : '#1d2027');
@@ -29,7 +30,7 @@ export function App() {
   }, [appVariant]);
 
   return (
-    <div className="app-shell" data-variant={appVariant}>
+    <div className="app-shell" data-variant={appVariant} data-lite={perf.uiEffects ? undefined : ''}>
       <TopBar
         onOpenNewDialog={() => setShowNew(true)}
         onOpenExportDialog={() => setShowExport(true)}

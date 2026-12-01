@@ -1496,3 +1496,17 @@ input[type='color'] {
   text-align: center;
   pointer-events: none;
 }
+
+/* Light interface (speed settings): no animations, blur or soft shadows. They cost little on a
+   new computer but make an old one or a phone redraw the panels slowly. */
+.app-shell[data-lite] *,
+.app-shell[data-lite] *::before,
+.app-shell[data-lite] *::after,
+[data-lite] ~ .modal-backdrop * {
+  transition: none !important;
+  animation: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}

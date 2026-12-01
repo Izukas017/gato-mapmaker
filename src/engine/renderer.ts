@@ -33,7 +33,7 @@ import {
 } from './props';
 import { drawPortals, drawWallStroke } from './structures';
 import { cyberPathLayers, STREET_TIER, streetBody, ZEBRA_ROADS } from './cyber/paths';
-import { getRipplePattern, getRoadPattern, getTexturePattern } from './textures';
+import { getPlaceholderServes, getRipplePattern, getRoadPattern, getTextureEpoch, getTexturePattern } from './textures';
 import { colorize } from './variants';
 
 export interface RenderOptions {
@@ -48,6 +48,8 @@ export interface RenderOptions {
   onAssetLoaded?: () => void;
   overlay?: boolean; // false = leave out selection and light handles (drawn separately)
   maxLayerSize?: number; // cap in px for soft offscreen layers; unset = full resolution (export)
+  objectShadows?: boolean; // false = leave out object and roof shadows (editor speed setting)
+  lightQuality?: 'full' | 'simple'; // simple = no wall shadows or glow (editor speed setting)
 }
 
 // Terrain/water bitmap size in the editor; the lightmap, being blurry, uses half of it.
@@ -66,6 +68,7 @@ let terrainCacheState: {
   terrainBase: string;
   terrainStrokes: MapLevel['terrainStrokes'];
   showTerrain: boolean;
+  epoch: number | null; // texture epoch when built with stand-in textures, else null
 } | null = null;
 let waterCacheCanvas: HTMLCanvasElement | null = null;
 let waterCacheState: {
@@ -74,6 +77,7 @@ let waterCacheState: {
   height: number;
   ppg: number;
   strokes: MapLevel['waterStrokes'];
+  epoch: number | null;
 } | null = null;
 
 function getOffscreen(
@@ -1170,6 +1174,63 @@ export function getPortalThumbnail(kind: PortalItem['kind']): string {
   });
 }
 
+// Copies of a sprite at half, quarter… size: drawing a big sprite small is slow and grainy, so
+// each object is drawn from the smallest copy still at least as large as it appears on screen.
+const spriteLevels = new WeakMap<object, CanvasImageSource[]>();
+
+function spriteForSize(src: HTMLCanvasElement | HTMLImageElement, devW: number): CanvasImageSource {
+  const srcW = src instanceof HTMLImageElement ? src.naturalWidth : src.width;
+  const srcH = src instanceof HTMLImageElement ? src.naturalHeight : src.height;
+  if (devW * 2 > srcW || srcW < 32) return src;
+  let levels = spriteLevels.get(src);
+  if (!levels) spriteLevels.set(src, (levels = [src]));
+  let i = 0;
+  let w = srcW;
+  let h = srcH;
+  while (w / 2 >= devW && w >= 32) {
+    w = Math.max(1, Math.round(w / 2));
+    h = Math.max(1, Math.round(h / 2));
+    i++;
+    if (!levels[i]) {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const g = c.getContext('2d')!;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(levels[i - 1], 0, 0, w, h);
+      levels[i] = c;
+    }
+  }
+  return levels[i];
+}
+
+// Soft drop shadow of a sprite, blurred once and reused (canvas shadows blur on every draw).
+// `pad` is the margin around the sprite, in sprite pixels.
+const bakedShadows = new WeakMap<object, Map<number, { canvas: HTMLCanvasElement; pad: number }>>();
+
+function shadowOf(src: HTMLCanvasElement | HTMLImageElement, blur: number) {
+  let byBlur = bakedShadows.get(src);
+  if (!byBlur) bakedShadows.set(src, (byBlur = new Map()));
+  let baked = byBlur.get(blur);
+  if (!baked) {
+    const srcW = src instanceof HTMLImageElement ? src.naturalWidth : src.width;
+    const srcH = src instanceof HTMLImageElement ? src.naturalHeight : src.height;
+    const pad = Math.ceil(blur * 1.2) + 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = srcW + pad * 2;
+    canvas.height = srcH + pad * 2;
+    const g = canvas.getContext('2d')!;
+    // Only the shadow lands on the canvas: the sprite itself is drawn off to the left.
+    g.shadowColor = 'rgba(0, 0, 0, 0.52)';
+    g.shadowBlur = blur;
+    g.shadowOffsetX = canvas.width;
+    g.drawImage(src, pad - canvas.width, pad);
+    baked = { canvas, pad };
+    byBlur.set(blur, baked);
+  }
+  return baked;
+}
+
 function drawObjectsLayer(
   ctx: CanvasRenderingContext2D,
   objects: MapObject[],
@@ -1180,6 +1241,7 @@ function drawObjectsLayer(
   onAssetLoaded?: () => void
 ) {
   const toScreen = ctx.getTransform();
+  const scaleDev = Math.hypot(toScreen.a, toScreen.b) || 1;
   for (const obj of objects) {
     if (obj.layer !== layer) continue;
     const def = getPropDefinition(obj.propId, customAssets);
@@ -1206,15 +1268,7 @@ function drawObjectsLayer(
     ctx.scale(obj.scaleX < 0 ? -1 : 1, obj.scaleY < 0 ? -1 : 1);
     ctx.globalAlpha = obj.opacity;
 
-    if (drawShadows && obj.castShadow) {
-      const off = Math.max(3, ppg * 0.09 * (obj.shadowOffset || 1));
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
-      ctx.shadowBlur = Math.max(6, ppg * 0.14);
-      ctx.shadowOffsetX = off;
-      ctx.shadowOffsetY = off * 1.2;
-    }
-
-    let drawSource: CanvasImageSource | null = null;
+    let drawSource: HTMLCanvasElement | HTMLImageElement | null = null;
     if (obj.propId.startsWith('custom:')) {
       const cid = obj.propId.slice('custom:'.length);
       const asset = customAssets.find((a) => a.id === cid);
@@ -1229,11 +1283,24 @@ function drawObjectsLayer(
     }
 
     if (drawSource) {
-      if (obj.tint) {
-        ctx.drawImage(tintedSprite(drawSource as HTMLCanvasElement | HTMLImageElement, obj.tint), -w / 2, -h / 2, w, h);
-      } else {
-        ctx.drawImage(drawSource, -w / 2, -h / 2, w, h);
+      const src = obj.tint ? tintedSprite(drawSource, obj.tint) : drawSource;
+      const srcW = src instanceof HTMLImageElement ? src.naturalWidth : src.width;
+      if (drawShadows && obj.castShadow && srcW > 0) {
+        // Same look as a canvas shadow: blur of about 0.14 tiles, cast down-right whatever the
+        // object's rotation, so the offset is turned back into the object's own frame.
+        const blur = Math.max(2, Math.round((0.14 * srcW) / Math.max(0.1, def.widthTiles)));
+        const { canvas: shadow, pad } = shadowOf(src, blur);
+        const off = Math.max(3 / scaleDev, ppg * 0.09 * (obj.shadowOffset || 1));
+        const cos = Math.cos(obj.rotation);
+        const sin = Math.sin(obj.rotation);
+        const lx = (off * cos + off * 1.2 * sin) * (obj.scaleX < 0 ? -1 : 1);
+        const ly = (-off * sin + off * 1.2 * cos) * (obj.scaleY < 0 ? -1 : 1);
+        const k = w / srcW;
+        const sw = w + pad * 2 * k;
+        const sh = h + pad * 2 * (h / (src instanceof HTMLImageElement ? src.naturalHeight : src.height));
+        ctx.drawImage(spriteForSize(shadow, sw * scaleDev), -sw / 2 + lx, -sh / 2 + ly, sw, sh);
       }
+      ctx.drawImage(spriteForSize(src, w * scaleDev), -w / 2, -h / 2, w, h);
     }
 
     ctx.restore();
@@ -1326,7 +1393,8 @@ function drawLighting(
   doc: MapDocument,
   level: MapLevel,
   ppg: number,
-  maxSize?: number
+  maxSize?: number,
+  quality: 'full' | 'simple' = 'full'
 ) {
   const objectLights = level.objects
     .filter((o) => o.light?.enabled)
@@ -1345,20 +1413,23 @@ function drawLighting(
 
   const mapW = Math.max(1, Math.round(doc.width * ppg));
   const mapH = Math.max(1, Math.round(doc.height * ppg));
-  const scale = maxSize ? Math.min(1, maxSize / Math.max(mapW, mapH)) : 1;
-  const lightW = Math.max(1, Math.round(mapW * scale));
-  const lightH = Math.max(1, Math.round(mapH * scale));
+  // Light is soft, so in the editor its bitmap has a fixed size whatever the zoom: zooming
+  // stretches it instead of rebuilding it.
+  const lightPpg = maxSize ? Math.min(48, maxSize / Math.max(doc.width, doc.height)) : ppg;
+  const lightW = Math.max(1, Math.round(doc.width * lightPpg));
+  const lightH = Math.max(1, Math.round(doc.height * lightPpg));
   const key = [
     level.rooms,
     level.walls,
     level.portals,
     lightW,
     lightH,
+    quality,
     JSON.stringify([allLights, doc.ambient, doc.width, doc.height]),
   ];
   if (!lightCanvas || !bloomCanvas || key.some((value, i) => value !== lightKey[i])) {
     lightKey = key;
-    buildLightmaps(doc, level, allLights, ppg, lightW, lightH);
+    buildLightmaps(doc, level, allLights, lightPpg, lightW, lightH, quality);
   }
 
   // Multiply lightmap over the scene for rich shadows & warm pools of light,
@@ -1366,8 +1437,10 @@ function drawLighting(
   ctx.save();
   ctx.globalCompositeOperation = 'multiply';
   ctx.drawImage(lightCanvas!, 0, 0, mapW, mapH);
-  ctx.globalCompositeOperation = 'screen';
-  ctx.drawImage(bloomCanvas!, 0, 0, mapW, mapH);
+  if (quality === 'full') {
+    ctx.globalCompositeOperation = 'screen';
+    ctx.drawImage(bloomCanvas!, 0, 0, mapW, mapH);
+  }
   ctx.restore();
 }
 
@@ -1380,7 +1453,8 @@ function buildLightmaps(
   allLights: MapLevel['lights'],
   ppg: number,
   lightW: number,
-  lightH: number
+  lightH: number,
+  quality: 'full' | 'simple' = 'full'
 ) {
   const mapW = Math.max(1, Math.round(doc.width * ppg));
   const mapH = Math.max(1, Math.round(doc.height * ppg));
@@ -1415,7 +1489,7 @@ function buildLightmaps(
     const ly = light.y * ppg;
 
     let poly: Point[] | null = null;
-    if ((strictWalls || light.castShadows) && occluders.length > 0) {
+    if (quality === 'full' && (strictWalls || light.castShadows) && occluders.length > 0) {
       poly = getCachedVisibilityPolygon(light, occluders);
     }
     lightPolys.push(poly);
@@ -1439,6 +1513,8 @@ function buildLightmaps(
     lctx.fill();
     lctx.restore();
   }
+
+  if (quality === 'simple') return; // no glow in the simple mode
 
   // Bloom pass (clipped to walls when strictWalls is on)
   const ctx = bloomCanvas.getContext('2d')!;
@@ -1699,6 +1775,7 @@ export function renderMapScene(
   if (!level) return;
 
   const { ppg } = options;
+  const shadows = doc.layers.shadows && options.objectShadows !== false;
   const mapW = doc.width * ppg;
   const mapH = doc.height * ppg;
 
@@ -1730,14 +1807,17 @@ export function renderMapScene(
       Math.abs(terrainCacheState.ppg - layerPpg) < 0.001 &&
       terrainCacheState.terrainBase === level.terrainBase &&
       terrainCacheState.terrainStrokes === level.terrainStrokes &&
-      terrainCacheState.showTerrain === doc.layers.terrain;
+      terrainCacheState.showTerrain === doc.layers.terrain &&
+      (terrainCacheState.epoch === null || terrainCacheState.epoch === getTextureEpoch());
     if (!valid) {
       const tc = getOffscreen(terrainCacheCanvas, cacheW, cacheH);
       terrainCacheCanvas = tc;
       const tctx = tc.getContext('2d')!;
       tctx.clearRect(0, 0, cacheW, cacheH);
+      const serves = getPlaceholderServes();
       drawTerrain(tctx, doc, level, layerPpg, null);
       terrainCacheState = {
+        epoch: getPlaceholderServes() !== serves ? getTextureEpoch() : null,
         levelId: level.id,
         width: doc.width,
         height: doc.height,
@@ -1768,14 +1848,17 @@ export function renderMapScene(
         waterCacheState.width === doc.width &&
         waterCacheState.height === doc.height &&
         Math.abs(waterCacheState.ppg - waterPpg) < 0.001 &&
-        waterCacheState.strokes === level.waterStrokes;
+        waterCacheState.strokes === level.waterStrokes &&
+        (waterCacheState.epoch === null || waterCacheState.epoch === getTextureEpoch());
       if (!valid) {
         const w = Math.max(1, Math.round(doc.width * waterPpg));
         const h = Math.max(1, Math.round(doc.height * waterPpg));
         waterCacheCanvas = getOffscreen(waterCacheCanvas, w, h);
         const wctx = waterCacheCanvas.getContext('2d')!;
         wctx.clearRect(0, 0, w, h);
+        const serves = getPlaceholderServes();
         drawWater(wctx, doc, level, waterPpg, waterPreview);
+        const epoch = getPlaceholderServes() !== serves ? getTextureEpoch() : null;
         // A bitmap holding a half-painted stroke is never reused.
         waterCacheState = waterPreview
           ? null
@@ -1785,6 +1868,7 @@ export function renderMapScene(
               height: doc.height,
               ppg: waterPpg,
               strokes: level.waterStrokes,
+              epoch,
             };
       }
       ctx.drawImage(waterCacheCanvas!, 0, 0, mapW, mapH);
@@ -1798,7 +1882,7 @@ export function renderMapScene(
       level.objects,
       'below_floor',
       ppg,
-      doc.layers.shadows,
+      shadows,
       doc.customAssets,
       options.onAssetLoaded
     );
@@ -1828,7 +1912,7 @@ export function renderMapScene(
       props,
       'above_floor',
       ppg,
-      doc.layers.shadows,
+      shadows,
       doc.customAssets,
       options.onAssetLoaded
     );
@@ -1857,7 +1941,7 @@ export function renderMapScene(
       level.objects,
       'above_walls',
       ppg,
-      doc.layers.shadows,
+      shadows,
       doc.customAssets,
       options.onAssetLoaded
     );
@@ -1865,14 +1949,14 @@ export function renderMapScene(
 
   // 10. Roofs & Roof objects
   if (doc.layers.roofs) {
-    drawRoofs(ctx, level, ppg, doc.layers.shadows);
+    drawRoofs(ctx, level, ppg, shadows);
     if (doc.layers.objects) {
       drawObjectsLayer(
         ctx,
         level.objects,
         'roof',
         ppg,
-        doc.layers.shadows,
+        shadows,
         doc.customAssets,
         options.onAssetLoaded
       );
@@ -1881,7 +1965,7 @@ export function renderMapScene(
 
   // 11. Dynamic Lighting & Ambient Shadows
   if ((options.showLighting ?? true) && doc.layers.lighting) {
-    drawLighting(ctx, doc, level, ppg, limit && limit / 2);
+    drawLighting(ctx, doc, level, ppg, limit && limit / 2, options.lightQuality ?? 'full');
   }
 
   // 12. Grid

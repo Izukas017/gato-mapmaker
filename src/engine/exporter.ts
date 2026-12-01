@@ -1,6 +1,7 @@
 import type { MapDocument } from '../types/map';
 import { extractOccluderSegments } from './lighting';
 import { renderMapScene } from './renderer';
+import { texturesSettled } from './textures';
 
 export interface ExportOptions {
   format: 'png' | 'webp' | 'dd2vtt';
@@ -26,6 +27,12 @@ export async function exportMap(doc: MapDocument, opts: ExportOptions): Promise<
   canvas.width = Math.round(doc.width * opts.ppg);
   canvas.height = Math.round(doc.height * opts.ppg);
   const ctx = canvas.getContext('2d')!;
+
+  // A first pass asks for every texture the map uses; the real one waits until all are painted.
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 64;
+  renderMapScene(probe.getContext('2d')!, doc, { ppg: 2, showGrid: false, showLighting: false, overlay: false });
+  await texturesSettled();
 
   renderMapScene(ctx, doc, {
     ppg: opts.ppg,

@@ -4,20 +4,7 @@ import type {
   TerrainMaterialId,
   WallStyleId,
 } from '../types/map';
-import { paintRipples, paintSurface, SURFACE_SIZE, tileNoise } from './surfaces';
-import { CYBER_SURFACES } from './cyber/surfaces';
-
-// Deterministic PRNG for repeatable procedural textures
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+import { paintTexture, TEXTURE_SIZE, type TextureKind } from './textureGen';
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -99,30 +86,184 @@ export const ROOF_STYLES: MaterialMeta<RoofStyleId>[] = [
   { id: 'gold_dome', name: 'Teja Dorada', baseColor: '#a6853c' },
 ];
 
-const textureCache = new Map<string, HTMLCanvasElement>();
-const patternCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern>>();
-const thumbCache = new Map<string, string>();
+// ------------------------------------------------------------------ texture store
+// Textures are painted pixel by pixel, which takes a while on an old computer. When the browser
+// can, they are painted by background workers (and kept in the browser cache for next time); a
+// flat colour stands in until each one arrives, then the map redraws by itself.
+type Texture = HTMLCanvasElement | ImageBitmap;
+const ready = new Map<string, Texture>();
+const placeholders = new Map<string, HTMLCanvasElement>();
+const queued: { key: string; kind: TextureKind; id: string }[] = [];
+const inFlight = new Set<string>();
+const listeners = new Set<() => void>();
+let epoch = 0;
+let placeholderServes = 0;
+let notifyTimer = 0;
+let idleWaiters: (() => void)[] = [];
 
-function generateSurface(kind: 'terrain' | 'floor' | 'roof', id: string): HTMLCanvasElement {
-  const [canvas, ctx] = makeCanvas(SURFACE_SIZE, SURFACE_SIZE);
-  const rand = mulberry32(id.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 17));
-  const cyber = CYBER_SURFACES[id];
-  if (cyber) cyber(ctx, rand);
-  else paintSurface(ctx, kind, id, rand);
+const BASE_COLORS = new Map<string, string>(
+  [...TERRAIN_MATERIALS, ...FLOOR_PATTERNS, ...ROOF_STYLES].map((m) => [m.id, m.baseColor] as const),
+);
+
+interface Painter {
+  worker: Worker;
+  busy: string | null;
+}
+let painters: Painter[] | null = null;
+
+function startPainters(): Painter[] {
+  if (painters) return painters;
+  painters = [];
+  try {
+    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return painters;
+    const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 2;
+    const count = Math.max(1, Math.min(2, cores - 1));
+    for (let i = 0; i < count; i++) {
+      const worker = new Worker(new URL('./textureWorker.ts', import.meta.url), { type: 'module' });
+      const painter: Painter = { worker, busy: null };
+      worker.onmessage = (e: MessageEvent<{ kind: TextureKind; id: string; bitmap?: ImageBitmap }>) => {
+        const key = `${e.data.kind}:${e.data.id}`;
+        painter.busy = null;
+        inFlight.delete(key);
+        if (e.data.bitmap) ready.set(key, e.data.bitmap);
+        else ready.set(key, paintHere(e.data.kind, e.data.id));
+        textureArrived();
+        pump();
+      };
+      worker.onerror = () => {
+        // No worker painting here (old browser): paint on the page from now on.
+        painters = [];
+        for (const k of [...inFlight]) {
+          const [kind, id] = k.split(':') as [TextureKind, string];
+          ready.set(k, paintHere(kind, id));
+        }
+        inFlight.clear();
+        textureArrived();
+      };
+      painters.push(painter);
+    }
+  } catch {
+    painters = [];
+  }
+  return painters;
+}
+
+function paintHere(kind: TextureKind, id: string): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(TEXTURE_SIZE, TEXTURE_SIZE);
+  paintTexture(ctx, kind, id);
   return canvas;
 }
 
-export function getTextureCanvas(
-  kind: 'terrain' | 'floor' | 'roof',
-  id: string
-): HTMLCanvasElement {
-  const key = `${kind}:${id}`;
-  let c = textureCache.get(key);
-  if (!c) {
-    c = generateSurface(kind, id);
-    textureCache.set(key, c);
+function pump() {
+  for (const p of painters ?? []) {
+    if (p.busy) continue;
+    const job = queued.shift();
+    if (!job) break;
+    p.busy = job.key;
+    inFlight.add(job.key);
+    p.worker.postMessage({ kind: job.kind, id: job.id });
   }
-  return c;
+}
+
+function textureArrived() {
+  epoch++;
+  if (!notifyTimer) {
+    // Several textures often land together: one redraw for all of them.
+    notifyTimer = window.setTimeout(() => {
+      notifyTimer = 0;
+      for (const l of listeners) l();
+    }, 60);
+  }
+  if (!queued.length && !inFlight.size) {
+    const waiters = idleWaiters;
+    idleWaiters = [];
+    for (const w of waiters) w();
+  }
+}
+
+function getTexture(kind: TextureKind, id: string, urgent = true): Texture {
+  const key = `${kind}:${id}`;
+  const done = ready.get(key);
+  if (done) return done;
+  if (!startPainters().length) {
+    const canvas = paintHere(kind, id);
+    ready.set(key, canvas);
+    return canvas;
+  }
+  if (!inFlight.has(key)) {
+    const at = queued.findIndex((q) => q.key === key);
+    if (at >= 0 && urgent && at > 0) queued.unshift(...queued.splice(at, 1));
+    else if (at < 0) {
+      const job = { key, kind, id };
+      if (urgent) queued.unshift(job);
+      else queued.push(job);
+    }
+    pump();
+  }
+  placeholderServes++;
+  let flat = placeholders.get(key);
+  if (!flat) {
+    [flat] = makeCanvas(8, 8);
+    const c = flat.getContext('2d')!;
+    c.fillStyle = BASE_COLORS.get(id) ?? (kind === 'road' ? '#96794f' : kind === 'ripples' ? 'rgba(0,0,0,0)' : '#44464c');
+    c.fillRect(0, 0, 8, 8);
+    placeholders.set(key, flat);
+  }
+  return flat;
+}
+
+export function isTextureReady(kind: TextureKind, id: string): boolean {
+  return ready.has(`${kind}:${id}`);
+}
+
+// Changes every time a texture arrives (part of the keys of cached map layers).
+export function getTextureEpoch(): number {
+  return epoch;
+}
+
+// Grows each time a flat stand-in is handed out: a drawing made while it grew is incomplete
+// and should be redrawn when textures arrive.
+export function getPlaceholderServes(): number {
+  return placeholderServes;
+}
+
+export function onTexturesChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+// Resolves once every texture asked for so far is painted (used before exporting).
+export function texturesSettled(): Promise<void> {
+  if (!queued.length && !inFlight.size) return Promise.resolve();
+  return new Promise((resolve) => idleWaiters.push(resolve));
+}
+
+// Asks for a texture ahead of time, behind the ones the map needs now.
+export function prefetchTexture(kind: 'terrain' | 'floor' | 'roof', id: string) {
+  getTexture(kind, id, false);
+}
+
+export function getTextureCanvas(kind: 'terrain' | 'floor' | 'roof', id: string): Texture {
+  return getTexture(kind, id);
+}
+
+const patternCache = new WeakMap<CanvasRenderingContext2D, Map<string, { src: Texture; pattern: CanvasPattern }>>();
+
+function patternFor(ctx: CanvasRenderingContext2D, key: string, src: Texture, scale: number): CanvasPattern | null {
+  let ctxMap = patternCache.get(ctx);
+  if (!ctxMap) {
+    ctxMap = new Map();
+    patternCache.set(ctx, ctxMap);
+  }
+  const hit = ctxMap.get(key);
+  if (hit && hit.src === src) return hit.pattern;
+  const created = ctx.createPattern(src, 'repeat');
+  if (!created) return null;
+  if (scale !== 1 && typeof DOMMatrix !== 'undefined') created.setTransform(new DOMMatrix().scale(scale, scale));
+  ctxMap.set(key, { src, pattern: created });
+  return created;
 }
 
 export function getTexturePattern(
@@ -131,119 +272,32 @@ export function getTexturePattern(
   id: string,
   scale = 1
 ): CanvasPattern | null {
-  let ctxMap = patternCache.get(ctx);
-  if (!ctxMap) {
-    ctxMap = new Map();
-    patternCache.set(ctx, ctxMap);
-  }
-  const key = `${kind}:${id}:${scale.toFixed(3)}`;
-  let pat = ctxMap.get(key);
-  if (!pat) {
-    const canvas = getTextureCanvas(kind, id);
-    const created = ctx.createPattern(canvas, 'repeat');
-    if (created) {
-      if (scale !== 1 && typeof DOMMatrix !== 'undefined') {
-        created.setTransform(new DOMMatrix().scale(scale, scale));
-      }
-      ctxMap.set(key, created);
-      pat = created;
-    }
-  }
-  return pat ?? null;
+  return patternFor(ctx, `${kind}:${id}:${scale.toFixed(3)}`, getTexture(kind, id), scale);
 }
 
-let roadCanvas: HTMLCanvasElement | null = null;
-const roadPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>();
-
-// Seamless packed earth with soil patches, grain and half-buried pebbles.
-function generateRoadTexture(): HTMLCanvasElement {
-  const size = 256;
-  const [canvas, ctx] = makeCanvas(size, size);
-  const rand = mulberry32(4271);
-  const patches = tileNoise(rand, size, 5);
-  const clumps = tileNoise(rand, size, 20);
-  const grain = tileNoise(rand, size, 112);
-  const image = ctx.createImageData(size, size);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const mix = patches(x, y);
-      const shade = (clumps(x, y) - 0.5) * 30 + (grain(x, y) - 0.5) * 34;
-      const o = (y * size + x) * 4;
-      image.data[o] = 128 + mix * 34 + shade;
-      image.data[o + 1] = 101 + mix * 29 + shade * 0.9;
-      image.data[o + 2] = 67 + mix * 22 + shade * 0.7;
-      image.data[o + 3] = 255;
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-
-  for (let i = 0; i < 150; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 1.2 + rand() * rand() * 5;
-    const tilt = rand() * Math.PI;
-    const tone = 112 + Math.floor(rand() * 55);
-    // Repeat at the borders so pebbles cross the tile edge without being cut.
-    for (let dx = -size; dx <= size; dx += size) {
-      for (let dy = -size; dy <= size; dy += size) {
-        const pebble = (ox: number, oy: number, grow: number, color: string) => {
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.ellipse(x + dx + ox, y + dy + oy, r * grow, r * 0.75 * grow, tilt, 0, Math.PI * 2);
-          ctx.fill();
-        };
-        pebble(1, 1.4, 1.1, 'rgba(45, 30, 15, 0.4)');
-        pebble(0, 0, 1, `rgb(${tone + 12},${tone},${tone - 22})`);
-        pebble(-r * 0.25, -r * 0.25, 0.45, 'rgba(255, 240, 210, 0.28)');
-      }
-    }
-  }
-  return canvas;
-}
-
-export function getRoadPattern(
-  ctx: CanvasRenderingContext2D,
-  scale: number
-): CanvasPattern | null {
-  let pattern = roadPatterns.get(ctx) ?? null;
-  if (!pattern) {
-    roadCanvas ??= generateRoadTexture();
-    pattern = ctx.createPattern(roadCanvas, 'repeat');
-    if (pattern) roadPatterns.set(ctx, pattern);
-  }
+// Packed earth for dirt roads.
+export function getRoadPattern(ctx: CanvasRenderingContext2D, scale: number): CanvasPattern | null {
+  const pattern = patternFor(ctx, 'road', getTexture('road', 'road'), 1);
   pattern?.setTransform(new DOMMatrix().scale(scale, scale));
   return pattern;
 }
 
-let rippleCanvas: HTMLCanvasElement | null = null;
-const ripplePatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>();
-
-export function getRipplePattern(
-  ctx: CanvasRenderingContext2D,
-  scale: number
-): CanvasPattern | null {
-  let pattern = ripplePatterns.get(ctx) ?? null;
-  if (!pattern) {
-    if (!rippleCanvas) {
-      const [canvas, c] = makeCanvas(SURFACE_SIZE, SURFACE_SIZE);
-      paintRipples(c, mulberry32(913));
-      rippleCanvas = canvas;
-    }
-    pattern = ctx.createPattern(rippleCanvas, 'repeat');
-    if (pattern) ripplePatterns.set(ctx, pattern);
-  }
+// Light ripples drawn over water.
+export function getRipplePattern(ctx: CanvasRenderingContext2D, scale: number): CanvasPattern | null {
+  const pattern = patternFor(ctx, 'ripples', getTexture('ripples', 'ripples'), 1);
   pattern?.setTransform(new DOMMatrix().scale(scale, scale));
   return pattern;
 }
 
-export function getTextureThumbnail(
-  kind: 'terrain' | 'floor' | 'roof',
-  id: string
-): string {
+const thumbCache = new Map<string, string>();
+
+// Small preview for the panels; empty until the texture is painted.
+export function getTextureThumbnail(kind: 'terrain' | 'floor' | 'roof', id: string): string {
   const key = `${kind}:${id}`;
   let url = thumbCache.get(key);
   if (!url) {
-    const src = getTextureCanvas(kind, id);
+    const src = getTexture(kind, id, false);
+    if (!ready.has(key)) return '';
     const [thumb, tctx] = makeCanvas(64, 64);
     tctx.drawImage(src, 0, 0, 128, 128, 0, 0, 64, 64);
     url = thumb.toDataURL('image/png');

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { PERF_PRESETS, resolvePerf, type PerfMode, type PerfSettings } from '../engine/performance';
 
 export type AppVariant = 'gato' | 'cybergato';
 
@@ -17,6 +18,8 @@ export interface UiPrefs {
   defaultExportPpg: 70 | 100 | 140;
   selectSameOnly: boolean; // box selection keeps only items like the selected one
   selectSameMatch: 'exact' | 'family';
+  perfMode: PerfMode; // performance preset ('auto' follows the device)
+  perfCustom: PerfSettings; // used when perfMode is 'custom'
 }
 
 const PREFS_KEY = 'gato_mapmaker_prefs_v1';
@@ -36,6 +39,8 @@ export const DEFAULT_UI_PREFS: UiPrefs = {
   defaultExportPpg: 140,
   selectSameOnly: false,
   selectSameMatch: 'exact',
+  perfMode: 'auto',
+  perfCustom: PERF_PRESETS.balanced,
 };
 
 function clampWidth(w: number | undefined, fallback: number): number {
@@ -56,6 +61,7 @@ function loadInitialPrefs(): UiPrefs {
         return {
           ...DEFAULT_UI_PREFS,
           ...parsed,
+          perfCustom: { ...DEFAULT_UI_PREFS.perfCustom, ...parsed.perfCustom },
           leftPanelOpen: mobile ? false : (parsed.leftPanelOpen ?? DEFAULT_UI_PREFS.leftPanelOpen),
           rightPanelOpen: mobile ? false : (parsed.rightPanelOpen ?? DEFAULT_UI_PREFS.rightPanelOpen),
           leftPanelWidth: clampWidth(parsed.leftPanelWidth, DEFAULT_UI_PREFS.leftPanelWidth),
@@ -120,6 +126,8 @@ export const useUiPrefs = create<UiPrefsStore>((set) => ({
         defaultExportPpg: patch.defaultExportPpg ?? s.defaultExportPpg,
         selectSameOnly: patch.selectSameOnly ?? s.selectSameOnly,
         selectSameMatch: patch.selectSameMatch ?? s.selectSameMatch,
+        perfMode: patch.perfMode ?? s.perfMode,
+        perfCustom: { ...s.perfCustom, ...patch.perfCustom },
       };
       savePrefs(next);
       return next;
@@ -151,3 +159,15 @@ export const useUiPrefs = create<UiPrefsStore>((set) => ({
     set(resetState);
   },
 }));
+
+// Performance settings in force (the preset, or the custom choice).
+export function usePerf(): PerfSettings {
+  const mode = useUiPrefs((s) => s.perfMode);
+  const custom = useUiPrefs((s) => s.perfCustom);
+  return resolvePerf(mode, custom);
+}
+
+export function currentPerf(): PerfSettings {
+  const s = useUiPrefs.getState();
+  return resolvePerf(s.perfMode, s.perfCustom);
+}

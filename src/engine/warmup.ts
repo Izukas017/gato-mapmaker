@@ -1,13 +1,13 @@
 import { getPathThumbnail, getPortalThumbnail, getWallThumbnail } from './renderer';
 import {
   FLOOR_PATTERNS,
-  getTextureThumbnail,
+  prefetchTexture,
   ROOF_STYLES,
   TERRAIN_MATERIALS,
   WALL_STYLES,
 } from './textures';
 import type { PathStyleId, PortalKind } from '../types/map';
-import { useUiPrefs } from '../store/useUiPrefs';
+import { currentPerf, useUiPrefs } from '../store/useUiPrefs';
 import {
   CYBER_FLOORS, CYBER_PATHS, CYBER_PORTALS, CYBER_ROOFS, CYBER_TERRAIN, CYBER_WALLS,
 } from './cyber/catalog';
@@ -27,24 +27,26 @@ const PORTALS: PortalKind[] = [
  * tool panel on a slow computer does not freeze it.
  */
 export function warmUpAssets() {
+  // The speed settings can turn this off: everything is then made the first time it is shown.
+  if (!currentPerf().preload) return;
   // Object thumbnails are built when they scroll into view (thousands of models), so only the
   // textures of the variant in use are prepared here.
   const cyber = useUiPrefs.getState().appVariant === 'cybergato';
 
   const jobs: (() => void)[] = cyber ? [
-    ...CYBER_TERRAIN.map((m) => () => getTextureThumbnail('terrain', m.id)),
-    ...CYBER_FLOORS.map((m) => () => getTextureThumbnail('floor', m.id)),
+    ...CYBER_TERRAIN.map((m) => () => prefetchTexture('terrain', m.id)),
+    ...CYBER_FLOORS.map((m) => () => prefetchTexture('floor', m.id)),
     ...CYBER_WALLS.map((m) => () => getWallThumbnail(m.id)),
     ...CYBER_PORTALS.map((p) => () => getPortalThumbnail(p.id)),
     ...CYBER_PATHS.map((p) => () => getPathThumbnail(p.id)),
-    ...CYBER_ROOFS.map((m) => () => getTextureThumbnail('roof', m.id)),
+    ...CYBER_ROOFS.map((m) => () => prefetchTexture('roof', m.id)),
   ] : [
-    ...TERRAIN_MATERIALS.map((m) => () => getTextureThumbnail('terrain', m.id)),
-    ...FLOOR_PATTERNS.map((m) => () => getTextureThumbnail('floor', m.id)),
+    ...TERRAIN_MATERIALS.map((m) => () => prefetchTexture('terrain', m.id)),
+    ...FLOOR_PATTERNS.map((m) => () => prefetchTexture('floor', m.id)),
     ...WALL_STYLES.map((m) => () => getWallThumbnail(m.id)),
     ...PORTALS.map((id) => () => getPortalThumbnail(id)),
     ...PATHS.map((id) => () => getPathThumbnail(id)),
-    ...ROOF_STYLES.map((m) => () => getTextureThumbnail('roof', m.id)),
+    ...ROOF_STYLES.map((m) => () => prefetchTexture('roof', m.id)),
   ];
   const later = (step: (budget: () => number) => void) => {
     if (typeof window.requestIdleCallback === 'function') {

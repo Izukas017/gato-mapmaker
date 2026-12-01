@@ -6,7 +6,8 @@ import { CYBER_TERRAIN } from '../engine/cyber/catalog';
 import { StyleOptions } from './VariantContent';
 import { usePwaInstall } from '../hooks/usePwaInstall';
 import { clearSavedMap, useMapStore } from '../store/useMapStore';
-import { useUiPrefs } from '../store/useUiPrefs';
+import { usePerf, useUiPrefs } from '../store/useUiPrefs';
+import { detectPerfPreset, type PerfMode, type PerfSettings } from '../engine/performance';
 import type { TerrainMaterialId } from '../types/map';
 
 interface NewMapDialogProps {
@@ -211,6 +212,128 @@ interface SettingsDialogProps {
   onClose: () => void;
 }
 
+const PERF_MODES: { id: PerfMode; label: string }[] = [
+  { id: 'auto', label: 'Automático' },
+  { id: 'high', label: 'Alta calidad' },
+  { id: 'balanced', label: 'Equilibrado' },
+  { id: 'low', label: 'Equipo modesto' },
+  { id: 'custom', label: 'A medida' },
+];
+
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onPick,
+}: {
+  label: string;
+  value: T;
+  options: { id: T; label: string }[];
+  onPick: (v: T) => void;
+}) {
+  return (
+    <div className="control-row" style={{ alignItems: 'flex-start' }}>
+      <span>{label}</span>
+      <div className="chip-row">
+        {options.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            className={`chip ${value === o.id ? 'active' : ''}`}
+            onClick={() => onPick(o.id)}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Speed settings for old computers and phones. They only change the editor, never the export.
+function PerformanceSettings() {
+  const mode = useUiPrefs((s) => s.perfMode);
+  const setPrefs = useUiPrefs((s) => s.setPrefs);
+  const perf = usePerf();
+  const detected = detectPerfPreset();
+  const detectedLabel = PERF_MODES.find((m) => m.id === detected)?.label ?? '';
+  // Touching any option switches to "A medida", starting from what is in force now.
+  const change = (patch: Partial<PerfSettings>) =>
+    setPrefs({ perfMode: 'custom', perfCustom: { ...perf, ...patch } });
+  const toggle = (label: string, key: 'objectShadows' | 'preload' | 'uiEffects', hint: string) => (
+    <button
+      type="button"
+      className={`toggle-btn ${perf[key] ? 'active' : ''}`}
+      onClick={() => change({ [key]: !perf[key] })}
+      title={hint}
+    >
+      <span>{label}</span>
+      <span>{perf[key] ? 'SÍ' : 'NO'}</span>
+    </button>
+  );
+
+  return (
+    <>
+      <div className="section-label" style={{ marginBottom: 0 }}>
+        Rendimiento
+      </div>
+      <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
+        Para ordenadores antiguos y móviles. Solo cambia cómo se ve el editor: el mapa exportado
+        sale siempre con toda la calidad. En automático este equipo usa{' '}
+        <b style={{ color: 'var(--text-secondary)' }}>{detectedLabel}</b>.
+      </p>
+      <div className="chip-row">
+        {PERF_MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            className={`chip ${mode === m.id ? 'active' : ''}`}
+            onClick={() => setPrefs(m.id === 'custom' ? { perfMode: 'custom', perfCustom: perf } : { perfMode: m.id })}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      <Choice
+        label="Nitidez del mapa"
+        value={perf.sharpness}
+        options={[
+          { id: 'high', label: 'Alta' },
+          { id: 'normal', label: 'Normal' },
+          { id: 'low', label: 'Baja' },
+        ]}
+        onPick={(sharpness) => change({ sharpness })}
+      />
+      <Choice
+        label="Luces en el editor"
+        value={perf.lighting}
+        options={[
+          { id: 'full', label: 'Completas' },
+          { id: 'simple', label: 'Simples' },
+          { id: 'off', label: 'Apagadas' },
+        ]}
+        onPick={(lighting) => change({ lighting })}
+      />
+      <Choice
+        label="Detalle de terreno y agua"
+        value={perf.layerQuality}
+        options={[
+          { id: 'high', label: 'Alto' },
+          { id: 'low', label: 'Bajo' },
+        ]}
+        onPick={(layerQuality) => change({ layerQuality })}
+      />
+      {toggle('Sombras de objetos en el editor', 'objectShadows', 'Las sombras suaves bajo muebles, árboles y tejados')}
+      {toggle('Preparar texturas al arrancar', 'preload', 'Si está en NO, cada textura se prepara la primera vez que se usa')}
+      {toggle('Animaciones y efectos de la interfaz', 'uiEffects', 'Transiciones, desenfoques y sombras de los paneles')}
+      <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0, lineHeight: 1.45 }}>
+        Simples = luz sin sombras de muros ni resplandor. Apagadas = el editor no dibuja la
+        iluminación (el mapa exportado sí la lleva si la marcas al exportar).
+      </p>
+    </>
+  );
+}
+
 export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const prefs = useUiPrefs();
   const doc = useMapStore((s) => s.doc);
@@ -233,6 +356,8 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
         </div>
 
         <div className="modal-body" style={{ overflowY: 'auto' }}>
+          <PerformanceSettings />
+
           <div className="section-label" style={{ marginBottom: 0 }}>
             Interfaz y Paneles
           </div>

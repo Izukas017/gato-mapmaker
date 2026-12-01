@@ -1,4 +1,4 @@
-# Gato MapMaker (`v0.8.1`)
+# Gato MapMaker (`v0.8.2`)
 
 Editor de mapas tácticos para juegos de rol de mesa (D&D, Pathfinder, etc.) inspirado en el flujo de trabajo de **Dungeondraft**, ejecutándose directamente en el navegador con guardado automático local e iluminación dinámica con sombras en tiempo real.
 
@@ -43,6 +43,13 @@ Editor de mapas tácticos para juegos de rol de mesa (D&D, Pathfinder, etc.) ins
 - **Fusionar y Separar:** con 2 o más elementos seleccionados, une las salas, tejados, muros y caminos que se tocan, iguala las propiedades compartidas y agrupa el resto.
 - **Caminos:** los del mismo estilo se unen al cruzarse. Con *Curva Suavizada* activada se ajusta la **curvatura**; desactivada, se curva cada tramo arrastrando sus puntos.
 - **Luz automática:** antorchas, braseros, hogueras, hornos, calderos, cristales y otros objetos luminosos ya emiten luz al colocarlos (21 objetos).
+
+### Rendimiento (ordenadores antiguos y móviles)
+
+- **Ajustes → Rendimiento:** modos *Automático* (elige según el equipo), *Alta calidad*, *Equilibrado*, *Equipo modesto* y *A medida*, con opciones sueltas: nitidez del mapa, luces en el editor (completas / simples / apagadas), detalle de terreno y agua, sombras de objetos, precarga de texturas y animaciones de la interfaz. Solo afectan al editor: la exportación sale siempre con toda la calidad.
+- Las texturas se pintan en segundo plano (en otros núcleos) y se guardan en la caché del navegador, así que la siguiente vez cargan al momento.
+- El mapa entero se guarda como imagen cuando cabe en memoria: desplazar y hacer zoom ya no lo redibujan.
+- Sombras de objetos precalculadas y objetos guardados a varios tamaños: dibujar mapas grandes cuesta la mitad.
 
 ### Biblioteca de objetos
 
