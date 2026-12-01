@@ -1,4 +1,4 @@
-# Gato MapMaker (`v0.8`)
+# Gato MapMaker (`v0.8.1`)
 
 Editor de mapas tácticos para juegos de rol de mesa (D&D, Pathfinder, etc.) inspirado en el flujo de trabajo de **Dungeondraft**, ejecutándose directamente en el navegador con guardado automático local e iluminación dinámica con sombras en tiempo real.
 
@@ -45,6 +45,8 @@ Editor de mapas tácticos para juegos de rol de mesa (D&D, Pathfinder, etc.) ins
 - **Luz automática:** antorchas, braseros, hogueras, hornos, calderos, cristales y otros objetos luminosos ya emiten luz al colocarlos (21 objetos).
 
 ### Biblioteca de objetos
+
+- **Un objeto, una tarjeta:** los modelos que son el mismo objeto en otro color, material, tamaño o contenido (vallas de madera/hierro/piedra, coches de colores, cajas de fruta…) se agrupan. La biblioteca muestra cada objeto una vez con un contador de variantes, y al elegirlo aparecen todas sus versiones en **Variantes**. El interruptor *Mostrar variantes* vuelve a enseñarlas todas sueltas.
 
 | Categoría | Nº | Categoría | Nº |
 | --- | --- | --- | --- |

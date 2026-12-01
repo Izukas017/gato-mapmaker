@@ -14,7 +14,7 @@ import { CLASSIC_MORE, CLASSIC_MORE_LIGHTS, CLASSIC_MORE_PROPS } from './objects
 import { CYBER_CATEGORIES, CYBER_LIGHTS, CYBER_OBJECTS, CYBER_PROPS } from './objects/cyberRegistry';
 import type { CustomAsset, PropCategory, PropDefinition } from '../types/map';
 import {
-  CLASSIC_STYLES, CYBER_STYLES, familyRoot, getVariantStyle, makeVariants, seededRand, VARIANT_GROUPS, type VariantGroup,
+  CLASSIC_STYLES, CYBER_STYLES, familyRoot, getVariantStyle, makeVariants, objectKey, seededRand, VARIANT_GROUPS, type VariantGroup,
 } from './variants';
 
 // One hand-drawn painter per built-in object.
@@ -476,21 +476,84 @@ export function getPropThumbnail(propId: string, customAssets: CustomAsset[] = [
 }
 
 // ---------------------------------------------------------------- families
+// Models of the same object (other colours, materials, sizes…) are joined into one family: the
+// library shows only its first model and the rest are picked as variants of it. Two ways join
+// them: the same object name (objectKey) and the colour words at the end of the id (familyRoot).
+const OBJECT_LEADER = new Map<string, string>(); // objectKey -> first model with it
+const familyParent = new Map<string, string>();
+const findFamily = (x: string): string => {
+  let r = x;
+  while (familyParent.has(r) && familyParent.get(r) !== r) r = familyParent.get(r)!;
+  familyParent.set(x, r);
+  return r;
+};
+const joinFamily = (a: string, b: string) => {
+  const ra = findFamily(a);
+  const rb = findFamily(b);
+  if (ra !== rb) familyParent.set(ra, rb);
+};
+{
+  const seenNames = new Map<string, number>();
+  for (const p of BASE_PROPS) {
+    const key = objectKey(p);
+    if (!OBJECT_LEADER.has(key)) OBJECT_LEADER.set(key, p.id);
+    joinFamily(p.id, `k:${key}`);
+    joinFamily(p.id, `r:${familyRoot(p.id)}`);
+    // Two models with the very same name: number the repeats so they can be told apart.
+    const nameKey = `${p.id.startsWith('cy_') ? 'y' : 'c'}|${p.name.toLowerCase()}`;
+    const n = (seenNames.get(nameKey) ?? 0) + 1;
+    seenNames.set(nameKey, n);
+    if (n > 1) p.name = `${p.name} (${n})`;
+  }
+  // Variants were named after their model before the renaming above.
+  for (const v of VARIANT_PROPS) {
+    const base = PROP_BY_ID.get(v.family!);
+    const style = getVariantStyle(v);
+    if (base && style) v.name = `${base.name} ${style.label}`;
+  }
+}
+const familyKeyOf = (def: PropDefinition) => findFamily(def.family ?? def.id);
+
+// True for the model the library shows for its object (generated variants never are).
+export function isObjectLeader(def: PropDefinition): boolean {
+  if (def.family || def.id.startsWith('custom:')) return !def.family;
+  return OBJECT_LEADER.get(objectKey(def)) === def.id;
+}
+
+// The model the library shows for this one (itself when it is the one shown).
+export function getObjectLeader(propId: string): string {
+  const def = PROP_BY_ID.get(propId);
+  if (!def) return propId;
+  const base = def.family ? PROP_BY_ID.get(def.family) ?? def : def;
+  return OBJECT_LEADER.get(objectKey(base)) ?? base.id;
+}
+
 let families: Map<string, PropDefinition[]> | null = null;
+const familyMembers = (def: PropDefinition): PropDefinition[] => {
+  if (!families) {
+    families = new Map();
+    for (const p of BUILTIN_PROPS) {
+      const k = familyKeyOf(p);
+      const list = families.get(k);
+      if (list) list.push(p);
+      else families.set(k, [p]);
+    }
+  }
+  return families.get(familyKeyOf(def)) ?? [def];
+};
+
+// How many models (hand-drawn ones and generated variants) share this one's family.
+export function getFamilySize(propId: string): number {
+  const def = PROP_BY_ID.get(propId);
+  return def ? familyMembers(def).length : 0;
+}
 
 // The models that share a family with this one (other colours of it and their variants),
 // grouped for the variant picker: hand-drawn models first, then each kind of variant.
 export function getPropFamily(propId: string): { id: 'base' | VariantGroup; label: string; items: PropDefinition[] }[] {
   const def = PROP_BY_ID.get(propId);
   if (!def) return [];
-  if (!families) {
-    families = new Map();
-    for (const p of BUILTIN_PROPS) {
-      const root = familyRoot(p.family ?? p.id);
-      families.set(root, [...(families.get(root) ?? []), p]);
-    }
-  }
-  const members = families.get(familyRoot(def.family ?? def.id)) ?? [def];
+  const members = familyMembers(def);
   const groups: { id: 'base' | VariantGroup; label: string; items: PropDefinition[] }[] = [
     { id: 'base', label: 'Modelos', items: members.filter((p) => !p.variant) },
     ...VARIANT_GROUPS.map((g) => ({

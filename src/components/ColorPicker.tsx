@@ -63,6 +63,18 @@ export function VariantPicker({ propId, onPick }: { propId: string; onPick: (id:
   const active = groups.find((g) => g.id === (tab ?? current)) ?? groups[0];
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   if (!active || total < 2) return null;
+  // Every name starts like the others ("Valla Larga de …"): show only what tells them apart.
+  const split = active.items.map((p) => p.name.split(' '));
+  let common = 0;
+  while (split.every((w) => w.length > common + 1 && w[common] === split[0][common])) common++;
+  while (common > 0 && ['de', 'del', 'con', 'en'].includes(split[0][common - 1].toLowerCase())) common--;
+  const shortName = (name: string) => {
+    if (active.items.length < 2 || common === 0) return name;
+    const rest = name.split(' ').slice(common);
+    if (['de', 'del', 'con', 'en'].includes(rest[0]?.toLowerCase())) rest.shift();
+    const label = rest.join(' ');
+    return label ? label.charAt(0).toUpperCase() + label.slice(1) : name;
+  };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div className="section-label" style={{ marginBottom: 0 }}>
@@ -87,7 +99,7 @@ export function VariantPicker({ propId, onPick }: { propId: string; onPick: (id:
               <PropThumb id={p.id} alt={p.name} />
             </div>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', width: '100%', whiteSpace: 'nowrap' }}>
-              {p.name}
+              {shortName(p.name)}
             </span>
           </button>
         ))}

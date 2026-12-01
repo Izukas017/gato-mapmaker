@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CLASSIC_MORE_PROPS } from '../objects/classicMore';
-import { BUILTIN_PROPS, getPropFamily, VARIANT_PROPS } from '../props';
-import { familyRoot, getVariantStyle } from '../variants';
+import { BUILTIN_PROPS, getObjectLeader, getPropFamily, isObjectLeader, VARIANT_PROPS } from '../props';
+import { familyRoot, getVariantStyle, objectKey } from '../variants';
 
 const cyber = (id: string) => id.startsWith('cy_');
 
@@ -29,5 +29,36 @@ describe('Model variants', () => {
     expect(groups[0].id).toBe('base');
     expect(groups[0].items.map((p) => p.id)).toEqual(expect.arrayContaining(['bed_teal', 'bed_crimson']));
     expect(groups.slice(1).reduce((n, g) => n + g.items.length, 0)).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe('Same objects joined as variants', () => {
+  const byName = (name: string) => BUILTIN_PROPS.filter((p) => !p.family && p.name.startsWith(name));
+
+  it('shows each object once in the library and keeps the rest as its variants', () => {
+    const base = BUILTIN_PROPS.filter((p) => !p.family);
+    const leaders = base.filter(isObjectLeader);
+    expect(leaders.length).toBeLessThan(base.length * 0.6);
+    const fences = byName('Valla Larga de');
+    expect(fences.length).toBeGreaterThan(3);
+    expect(fences.filter(isObjectLeader)).toHaveLength(1);
+    const leader = getObjectLeader(fences[2].id);
+    for (const f of fences) expect(getObjectLeader(f.id)).toBe(leader);
+    const models = getPropFamily(leader)[0].items.map((p) => p.id);
+    expect(models).toEqual(expect.arrayContaining(fences.map((f) => f.id)));
+  });
+
+  it('does not join different objects or versions', () => {
+    expect(objectKey({ id: 'a', name: 'Mesa Redonda de Roble', category: 'furniture' })).not.toBe(
+      objectKey({ id: 'b', name: 'Mesa Larga de Roble', category: 'furniture' }),
+    );
+    expect(objectKey({ id: 'x', name: 'Farola Cian', category: 'cy_street' })).not.toBe(
+      objectKey({ id: 'cy_x', name: 'Farola Cian', category: 'cy_street' }),
+    );
+  });
+
+  it('numbers models that had the very same name', () => {
+    const names = BUILTIN_PROPS.filter((p) => !p.family).map((p) => `${p.id.startsWith('cy_')}|${p.name}`);
+    expect(new Set(names).size).toBe(names.length);
   });
 });

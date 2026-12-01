@@ -20,8 +20,8 @@ export function App() {
   useEffect(() => {
     document.title =
       appVariant === 'cybergato'
-        ? 'CyberGato MapMaker v0.8 — Editor de Mapas Tácticos'
-        : 'Gato MapMaker v0.8 — Editor de Mapas Tácticos';
+        ? 'CyberGato MapMaker v0.8.1 — Editor de Mapas Tácticos'
+        : 'Gato MapMaker v0.8.1 — Editor de Mapas Tácticos';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
       meta.setAttribute('content', appVariant === 'cybergato' ? '#120c24' : '#1d2027');

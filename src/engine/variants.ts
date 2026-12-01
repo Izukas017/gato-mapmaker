@@ -549,3 +549,44 @@ export function familyRoot(id: string): string {
   while (parts.length > min && (COLOR_WORDS.has(parts[parts.length - 1]) || /^\d+$/.test(parts[parts.length - 1]))) parts.pop();
   return parts.join('_');
 }
+
+// Words that only tell one version of an object from another (colour, material, wood, gem,
+// size, number…). Dropping them from a name leaves the object itself: "Valla Larga de Hierro"
+// and "Valla Larga de Abedul" are both a "valla larga".
+const VERSION_WORDS = new Set(`
+  cian rosa rosas verde verdes morado morada moradas rojo roja rojas amarillo amarilla amarillas azul azules
+  blanco blanca blancas negro negra neón naranja naranjas ocre púrpura turquesa carmesí gris marrón marrones
+  lila lilas violeta celeste beige crema magenta ámbar granate índigo añil rosado rosada coral
+  dorado dorada plateado plateada rojizo rojiza azulado azulada amarillento amarillenta cálidas
+  roble nogal pino ébano abedul caoba teca madera piedra mármol granito arenisca obsidiana ónice
+  cristal bambú mimbre cuero plástico hormigón ladrillo papel hierro acero bronce cobre latón oro plata
+  rubí zafiro esmeralda amatista topacio aguamarina perla jade marfil
+  castaño castaña pardo parda oxidado oxidada oscuro oscura claro clara
+  grande joven pequeño pequeña 1 2 3 4 5 6
+  hueso tela seda lana paja arcilla cerámica vidrio metal metálico metálica pizarra basalto musgosa musgoso
+  asfalto chatarra amarillos rojos blancos negros
+  atigrado siamés calicó pinto tordo palomino sabueso dálmata pastor
+`.trim().split(/\s+/));
+const LINK_WORDS = new Set(['de', 'del', 'con', 'en', 'y']);
+// Objects whose versions only change what they hold or their pose: "Caja de Uvas" and
+// "Caja de Pan" are both a crate, "Esqueleto Sentado" and "Esqueleto Caído" both a skeleton.
+const KIND_PREFIXES = [
+  'caja de', 'saco de', 'letrero de taberna', 'tabla de cortar con', 'charco de', 'bandeja de', 'carro de',
+  'fardo de', 'armero de', 'estante de', 'estantería de', 'flecha de carril', 'esqueleto', 'olla de sopa',
+  'puesto de', 'máquina de', 'dron', 'roca de', 'rocas de', 'escombros de',
+];
+
+// Key shared by every model that is the same object: same version (classic / CyberGato), same
+// category and same name once the version words are gone.
+export function objectKey(def: { id: string; name: string; category: string }): string {
+  const words = def.name
+    .toLowerCase()
+    .replace(/\(.*?\)/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !VERSION_WORDS.has(w));
+  while (words.length && LINK_WORDS.has(words[words.length - 1])) words.pop();
+  let base = words.join(' ') || def.name.toLowerCase();
+  const kind = KIND_PREFIXES.find((k) => base === k || base.startsWith(`${k} `));
+  if (kind) base = kind;
+  return `${def.id.startsWith('cy_') ? 'y' : 'c'}|${def.category}|${base}`;
+}

@@ -11,6 +11,9 @@ import {
 import { uid } from '../engine/presets';
 import {
   BUILTIN_PROPS,
+  getFamilySize,
+  getObjectLeader,
+  isObjectLeader,
   getPropThumbnail,
   PROP_CATEGORIES,
 } from '../engine/props';
@@ -30,6 +33,7 @@ import { useMapStore } from '../store/useMapStore';
 import { useUiPrefs } from '../store/useUiPrefs';
 import { NumberSliderRow } from './NumberSliderRow';
 import { PropThumb } from './PropThumb';
+import { VariantPicker } from './ColorPicker';
 import { ClassicTab, StyleOptions, useCyberMode, VariantList } from './VariantContent';
 import {
   CYBER_FLOORS,
@@ -202,7 +206,8 @@ export function ToolDrawer() {
       const pool = cat.id === 'custom' ? customList : (PROPS_BY_CATEGORY.get(cat.id) ?? []);
       const labelHit = q && cat.label.toLowerCase().includes(q);
       const items = pool.filter((p) => {
-        if ('family' in p && p.family && !showVariants && !q) return false;
+        // Without the variants switch, each object shows up once: its other models are variants.
+        if (cat.id !== 'custom' && !showVariants && !q && !isObjectLeader(p as PropDefinition)) return false;
         if (!q || labelHit) return true;
         return searchText(p).includes(q);
       });
@@ -278,6 +283,9 @@ export function ToolDrawer() {
   }
 
 
+  const activeLeader = ts.propId && !ts.propId.startsWith('custom:') ? getObjectLeader(ts.propId) : '';
+  const familySize = (id: string) => (id.startsWith('custom:') ? 0 : getFamilySize(id));
+
   const renderGroups = (groups: typeof groupedProps) =>
     groups.map((group) => {
                 const isCollapsed = !propQuery.trim() && !!collapsedCats[group.id];
@@ -305,7 +313,7 @@ export function ToolDrawer() {
                           {group.items.map((p) => (
                             <button
                               key={p.id}
-                              className={`prop-card ${ts.propId === p.id ? 'active' : ''}`}
+                              className={`prop-card ${ts.propId === p.id || (!showVariants && !propQuery.trim() && activeLeader === p.id) ? 'active' : ''}`}
                               onClick={() =>
                                 updateTs({
                                   propId: p.id,
@@ -316,6 +324,11 @@ export function ToolDrawer() {
                             >
                               <div className="prop-thumb">
                                 <PropThumb id={p.id} alt={p.name} customAssets={doc.customAssets} />
+                                {!showVariants && !propQuery.trim() && familySize(p.id) > 1 && (
+                                  <span className="prop-variant-count" title={`${familySize(p.id)} variantes`}>
+                                    {familySize(p.id)}
+                                  </span>
+                                )}
                               </div>
                               <span
                                 style={{
@@ -895,7 +908,7 @@ export function ToolDrawer() {
             <button
               className={`toggle-btn ${showVariants ? 'active' : ''}`}
               onClick={() => setShowVariants(!showVariants)}
-              title="Las variantes (color, desgaste, clima, acabados…) también se eligen desde el panel derecho con el objeto seleccionado"
+              title="Cada objeto sale una vez: sus colores, materiales, tamaños y acabados se eligen en Variantes (aquí arriba al elegirlo, o en el panel derecho con el objeto seleccionado)"
             >
               <span>Mostrar variantes</span>
               <span>{showVariants ? 'SÍ' : 'NO'}</span>
@@ -967,6 +980,14 @@ export function ToolDrawer() {
                 Comprimir todo
               </button>
             </div>
+
+            {ts.propId && !ts.propId.startsWith('custom:') && (
+              <VariantPicker
+                key={activeLeader}
+                propId={ts.propId}
+                onPick={(id) => updateTs({ propId: id })}
+              />
+            )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {cyberMode ? renderGroups(groupedProps.filter((g) => isCyber(g.id))) : renderGroups(groupedProps)}

@@ -1476,3 +1476,23 @@ input[type='color'] {
   content-visibility: auto;
   contain-intrinsic-size: auto 78px;
 }
+
+/* Library: how many variants an object has (its other colours, materials and finishes). */
+.prop-thumb {
+  position: relative;
+}
+.prop-variant-count {
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}

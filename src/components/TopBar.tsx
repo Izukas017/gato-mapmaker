@@ -101,7 +101,7 @@ export function TopBar({
             <span className="brand-title">
               {appVariant === 'cybergato' ? 'CyberGato MapMaker' : 'Gato MapMaker'}
             </span>
-            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 500 }}>v0.8</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 500 }}>v0.8.1</span>
             <ChevronDown size={13} style={{ color: 'var(--text-muted)' }} />
           </button>
           {menuOpen === 'brand' && (
